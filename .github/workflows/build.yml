@@ -1,0 +1,107 @@
+name: OpenSeed Termux Build & Release
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start Termux container (aarch64, bionic)
+        run: |
+          docker pull termux/termux-docker:aarch64
+          docker run -d --name tx termux/termux-docker:aarch64 sleep infinity
+          # wait until the entrypoint finished preparing the rootfs
+          for i in $(seq 1 30); do
+            docker exec tx test -x /data/data/com.termux/files/usr/bin/bash && break
+            sleep 1
+          done
+          cat > tx.sh <<'SH'
+          #!/bin/sh
+          # run a command inside the Termux container as the Termux user
+          exec docker exec -u system \
+            -e HOME=/data/data/com.termux/files/home \
+            -e PREFIX=/data/data/com.termux/files/usr \
+            -e PATH=/data/data/com.termux/files/usr/bin \
+            -e TMPDIR=/data/data/com.termux/files/usr/tmp \
+            -e LANG=en_US.UTF-8 \
+            -w /data/data/com.termux/files/home/src \
+            tx /data/data/com.termux/files/usr/bin/bash -lc "$1"
+          SH
+          sed -i 's/^          //' tx.sh
+          chmod +x tx.sh
+
+      - name: Copy sources into the container
+        run: |
+          docker exec -u root tx mkdir -p /data/data/com.termux/files/home/src
+          docker cp . tx:/data/data/com.termux/files/home/src/
+          docker exec -u root tx chown -R system:system /data/data/com.termux/files/home/src
+
+      - name: Install build dependencies
+        run: |
+          ./tx.sh 'yes | pkg update -y; pkg install -y rust clang make pkg-config binutils libwayland dpkg'
+
+      - name: cargo check (fail early with readable errors)
+        run: ./tx.sh 'cargo check --release --locked 2>&1'
+
+      - name: Build release binary
+        run: ./tx.sh 'cargo build --release --locked 2>&1'
+
+      - name: Package .deb for Termux
+        id: pkg
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          DEBVER="${VERSION}-${GITHUB_RUN_NUMBER}"
+          P=/data/data/com.termux/files/usr
+          rm -rf pkg && mkdir -p "pkg/DEBIAN" "pkg${P}/bin"
+          docker cp tx:/data/data/com.termux/files/home/src/target/release/openseed "pkg${P}/bin/openseed"
+          chmod 755 "pkg${P}/bin/openseed"
+          file "pkg${P}/bin/openseed"
+          SIZE=$(du -sk pkg | cut -f1)
+          cat > pkg/DEBIAN/control <<CTL
+          Package: openseed
+          Version: ${DEBVER}
+          Architecture: aarch64
+          Maintainer: Cosmic-BitFlip
+          Installed-Size: ${SIZE}
+          Depends: libwayland
+          Homepage: https://github.com/${GITHUB_REPOSITORY}
+          Description: OpenSeed - Snapseed-style photo editor for Wayland on Termux
+          CTL
+          sed -i 's/^          //' pkg/DEBIAN/control
+          # Termux paths live under /data/data/com.termux/files/usr, never /usr
+          dpkg-deb --root-owner-group -Zxz -b pkg "openseed_${DEBVER}_aarch64.deb"
+          dpkg-deb -c "openseed_${DEBVER}_aarch64.deb"
+          echo "deb=openseed_${DEBVER}_aarch64.deb" >> "$GITHUB_OUTPUT"
+          echo "tag=build-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openseed-deb
+          path: ${{ steps.pkg.outputs.deb }}
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: OpenSeed ${{ steps.pkg.outputs.tag }}
+          body: |
+            Termux aarch64 build of commit ${{ github.sha }}.
+
+            Install: `pkg install ./${{ steps.pkg.outputs.deb }}` (or `dpkg -i`).
+          files: ${{ steps.pkg.outputs.deb }}
+          make_latest: true

@@ -1,0 +1,34 @@
+[package]
+name = "openseed"
+version = "0.1.0"
+edition = "2021"
+description = "OpenSeed - a pure Wayland Rust rewrite of Snapseed with a Noctil dark OLED UI"
+
+[dependencies]
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.31", features = ["client"] }
+raw-window-handle = "0.5"
+wgpu = "0.15"
+bytemuck = { version = "1", features = ["derive"] }
+fontdue = "0.9"
+image = "0.24"
+log = "0.4"
+env_logger = "0.10"
+libc = "0.2"
+rgb = "0.8"
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[patch.crates-io]
+wgpu-hal = { path = "vendor/wgpu-hal" }
+
+[dev-dependencies]
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
