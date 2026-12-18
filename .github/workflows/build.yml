@@ -69,6 +69,10 @@ jobs:
           rm -rf pkg && mkdir -p "pkg/DEBIAN" "pkg${P}/bin"
           docker cp tx:/data/data/com.termux/files/home/src/target/release/openseed "pkg${P}/bin/openseed"
           chmod 755 "pkg${P}/bin/openseed"
+          install -Dm644 data/openseed.desktop "pkg${P}/share/applications/openseed.desktop"
+          install -Dm644 data/openseed.svg "pkg${P}/share/icons/hicolor/scalable/apps/openseed.svg"
+          install -Dm644 data/openseed.png "pkg${P}/share/icons/hicolor/256x256/apps/openseed.png"
+          install -Dm644 data/openseed.png "pkg${P}/share/pixmaps/openseed.png"
           file "pkg${P}/bin/openseed"
           SIZE=$(du -sk pkg | cut -f1)
           cat > pkg/DEBIAN/control <<CTL
