@@ -161,21 +161,10 @@ impl App {
         };
         let bottom_top = h - bottom_h;
 
-        // ---------------- Top bar ----------------
-        let top = Rect::new(0.0, 0.0, w, TOP_H);
-        self.ui.rect(top, self.ui.c(p.surface, 1.0), 0.0);
-        self.ui.rect(Rect::new(0.0, TOP_H - 1.0, w, 1.0), self.ui.c(p.divider, 1.0), 0.0);
-
+        // ---------------- Top bar (flat, like Snapseed: back · undo redo · more) ----------------
         let accent = self.ui.palette.accent;
         let mut need_refresh = false;
-
-        if has_session {
-            // Snapseed keeps the top bar quiet while a tool is open: ✕ / ✓ live at the bottom.
-            let title = self.session.as_ref().map(|s| s.title()).unwrap_or("");
-            let title_col = self.ui.c(p.text, 1.0);
-            self.ui.text_mid(w * 0.5, TOP_H * 0.5, title, 17.0, title_col, true, Align::Center);
-        } else {
-            // Back to Open
+        if !has_session {
             if self.ui.icon_button("tb-back", Rect::new(10.0, 8.0, 40.0, 40.0), false, true, |ui, r, col| {
                 icons::draw(ui, Icon::Back, r, col)
             }) {
@@ -185,43 +174,25 @@ impl App {
                     self.discard_open = true;
                 }
             }
-            // Right-side buttons (laid out right to left)
-            let mut rx = w - 6.0;
-            if self.ui.icon_button("tb-settings", Rect::new(rx - 40.0, 8.0, 40.0, 40.0), false, true, |ui, r, col| {
-                icons::draw(ui, Icon::Settings, r, col)
-            }) {
-                self.settings_return = Screen::Editor;
-                self.screen = Screen::Settings;
-            }
-            rx -= 44.0;
-            if self.ui.icon_button("tb-redo", Rect::new(rx - 40.0, 8.0, 40.0, 40.0), false, !self.redo.is_empty(), |ui, r, col| {
-                icons::draw(ui, Icon::Redo, r, col)
-            }) {
-                self.redo();
-            }
-            rx -= 44.0;
-            if self.ui.icon_button("tb-undo", Rect::new(rx - 40.0, 8.0, 40.0, 40.0), false, !self.steps.is_empty(), |ui, r, col| {
+            let cx = w * 0.5;
+            if self.ui.icon_button("tb-undo", Rect::new(cx - 48.0, 8.0, 40.0, 40.0), false, !self.steps.is_empty(), |ui, r, col| {
                 icons::draw(ui, Icon::Undo, r, col)
             }) {
                 self.undo();
             }
-            // Title + metadata
-            let base_dims = self
-                .base
-                .as_ref()
-                .map(|b| format!("{}×{}", b.width(), b.height()))
-                .unwrap_or_default();
-            let max_title_w = (rx - 40.0 - 66.0).max(80.0);
-            let title = truncate_to_width(&mut self.ui, &self.base_name, 16.0, true, max_title_w);
-            self.ui.text(60.0, 10.0, &title, 16.0, self.ui.c(p.text, 1.0), true, Align::Left);
-            let n = self.steps.len();
-            let meta = if n == 0 {
-                format!("{base_dims} · No edits yet")
-            } else {
-                let last = self.steps.last().map(|s| s.label()).unwrap_or("");
-                format!("{base_dims} · {n} edit{} · last: {last}", if n == 1 { "" } else { "s" })
-            };
-            self.ui.text(60.0, 31.0, &meta, 11.5, self.ui.c(p.text_secondary, 1.0), false, Align::Left);
+            if self.ui.icon_button("tb-redo", Rect::new(cx + 8.0, 8.0, 40.0, 40.0), false, !self.redo.is_empty(), |ui, r, col| {
+                icons::draw(ui, Icon::Redo, r, col)
+            }) {
+                self.redo();
+            }
+            if self.ui.icon_button("tb-settings", Rect::new(w - 50.0, 8.0, 40.0, 40.0), false, true, |ui, r, col| {
+                for dy in [-7.0f32, 0.0, 7.0] {
+                    ui.circle(r.cx(), r.cy() + dy, 2.2, col);
+                }
+            }) {
+                self.settings_return = Screen::Editor;
+                self.screen = Screen::Settings;
+            }
         }
 
         // ---------------- Canvas ----------------
@@ -253,8 +224,7 @@ impl App {
 
         // ---------------- Bottom: panel + strips ----------------
         let nav_r = Rect::new(0.0, h - NAV_H, w, NAV_H);
-        self.ui.rect(nav_r, self.ui.c(p.surface, 1.0), 0.0);
-        self.ui.rect(Rect::new(0.0, nav_r.y, w, 1.0), self.ui.c(p.divider, 1.0), 0.0);
+        self.ui.rect(nav_r, self.ui.c(p.bg, 1.0), 0.0);
         if has_session {
             // ✕  Title  ✓  action bar
             let mut apply = false;
@@ -308,7 +278,7 @@ impl App {
             if self.tab == EditorTab::Looks {
                 self.draw_looks_strip(content_r, None);
             } else {
-                self.ui.rect(content_r, self.ui.c(p.surface, 1.0), 0.0);
+                self.ui.rect(content_r, self.ui.c(p.bg, 1.0), 0.0);
                 self.draw_tools_bar(content_r);
             }
             let tw = w / 3.0;
@@ -323,14 +293,28 @@ impl App {
                     self.ui.c(p.text_secondary, 1.0)
                 };
                 self.ui.text_mid(tr.cx(), tr.cy(), label, 14.0, col, true, Align::Center);
-                if active {
-                    self.ui.rect(Rect::new(tr.cx() - 18.0, tr.bottom() - 4.0, 36.0, 3.0), self.ui.c(p.accent, 1.0), 1.5);
+                if i == 1 {
+                    // chevron above TOOLS (points down when the sheet is open)
+                    let (cx, cy) = (tr.cx(), tr.y + 8.0);
+                    let d = if self.tools_open { -4.0 } else { 4.0 };
+                    self.ui.line(cx - 6.0, cy - d * 0.5, cx, cy + d * 0.5, 1.8, col);
+                    self.ui.line(cx, cy + d * 0.5, cx + 6.0, cy - d * 0.5, 1.8, col);
                 }
                 if it.clicked {
                     match i {
-                        0 => self.tab = EditorTab::Looks,
-                        1 => self.tab = EditorTab::Tools,
+                        0 => {
+                            self.tab = EditorTab::Looks;
+                            self.tools_open = false;
+                        }
+                        1 => {
+                            if self.tab == EditorTab::Tools {
+                                self.tools_open = !self.tools_open;
+                            } else {
+                                self.tab = EditorTab::Tools;
+                            }
+                        }
                         _ => {
+                            self.tools_open = false;
                             if self.base.is_none() {
                                 self.toast("Open an image first", ToastKind::Error);
                             } else {
@@ -344,6 +328,9 @@ impl App {
             }
         }
         let _ = accent;
+        if !has_session && self.tools_open && self.tab == EditorTab::Tools {
+            self.draw_tools_sheet(nav_r.y);
+        }
 
         // Keyboard shortcuts while no modal dialog owns the keyboard.
         if self.ui.focus_id.is_none() && !self.export.open && !self.discard_open && !self.shortcuts_open {
@@ -358,7 +345,9 @@ impl App {
                         }
                     }
                     crate::ui::Key::Escape => {
-                        if self.session.is_some() {
+                        if self.tools_open {
+                            self.tools_open = false;
+                        } else if self.session.is_some() {
                             self.cancel_session();
                         } else if self.steps.is_empty() {
                             self.screen = Screen::Open;
@@ -373,12 +362,19 @@ impl App {
 
         if need_refresh {
             self.preview_dirty = true;
+            self.live_dirty = true;
         }
-        // Rebuilding the preview is expensive (hundreds of ms). While the pointer
-        // is held down (slider / crop-handle / text drag) keep frames responsive and
-        // defer the rebuild until release, then render the final state once.
-        if self.preview_dirty && !self.ui.pointer_down {
-            self.refresh_preview();
+        // While the pointer is down, render a small live preview each time a value
+        // changed (committed edits are cached); on release render the full-size one.
+        if self.preview_dirty {
+            if self.ui.pointer_down && self.session.is_some() {
+                if self.live_dirty {
+                    self.render_preview(true);
+                    self.live_dirty = false;
+                }
+            } else {
+                self.refresh_preview();
+            }
         }
     }
 
@@ -458,51 +454,119 @@ impl App {
                 self.session = Some(ToolSession {
                     kind: SessionKind::Look { look, strength: 100.0 },
                     scroll: [0.0, 0.0],
+                    swipe: Swipe::default(),
                 });
                 self.refresh_preview();
             }
         }
     }
 
+    /// Favourites strip (Tune Image, Selective, Crop, Healing + Customize), as in Snapseed.
     fn draw_tools_bar(&mut self, r: Rect) {
         let p = self.palette;
-        let all = Tool::all();
-        let item_w = 88.0;
-        let pad = 8.0;
-        let content_w = all.len() as f32 * item_w + pad * 2.0;
+        const FAVES: [Tool; 4] = [Tool::TuneImage, Tool::Selective, Tool::Crop, Tool::Healing];
+        let n = FAVES.len() + 1;
+        let cell_w = r.w / n as f32;
         let mut clicked: Option<Tool> = None;
-        self.ui.push_clip(r);
-        for (i, tool) in all.iter().enumerate() {
-            let x = r.x + pad + i as f32 * item_w - self.car_tools.offset;
-            if x + item_w < r.x || x > r.right() + 2.0 {
-                continue;
-            }
-            let hit_r = Rect::new(x, r.y + 2.0, item_w, r.h - 4.0);
-            let it = self.ui.interact(hash_id(&format!("tool-i-{i}")), hit_r);
-            let ir = Rect::new(x + (item_w - 46.0) * 0.5, r.y + 7.0, 46.0, 46.0);
-            if it.hovered || it.pressed {
-                self.ui.rect(ir, self.ui.c(p.surface_elevated, 1.0), 23.0);
-            }
-            let col = if it.pressed {
-                self.ui.c(p.accent, 1.0)
-            } else if it.hovered {
-                self.ui.c(p.text, 1.0)
+        for i in 0..n {
+            let x = r.x + i as f32 * cell_w;
+            let hit_r = Rect::new(x, r.y + 2.0, cell_w, r.h - 4.0);
+            let it = self.ui.interact(hash_id(&format!("fave-{i}")), hit_r);
+            let ir = Rect::new(x + (cell_w - 46.0) * 0.5, r.y + 6.0, 46.0, 46.0);
+            let col = if it.pressed { self.ui.c(p.accent, 1.0) } else { self.ui.c(p.text, 1.0) };
+            let label;
+            if i < FAVES.len() {
+                icons::draw(&mut self.ui, icons::tool_icon(FAVES[i]), ir.inset(11.0), col);
+                label = FAVES[i].name();
+                if it.clicked {
+                    clicked = Some(FAVES[i]);
+                }
             } else {
-                self.ui.c(p.text_secondary, 1.0)
-            };
-            icons::draw(&mut self.ui, icons::tool_icon(*tool), ir.inset(11.0), col);
-            let lcol = if it.hovered {
-                self.ui.c(p.text, 1.0)
-            } else {
-                self.ui.c(p.text_secondary, 1.0)
-            };
-            self.ui.text_mid(x + item_w * 0.5, r.y + 63.0, tool.name(), 11.0, lcol, false, Align::Center);
-            if it.clicked {
-                clicked = Some(*tool);
+                // Customize: opens the full tool sheet
+                if self.tools_open {
+                    self.ui.ring(ir.cx(), ir.cy(), 21.0, 1.5, col, [0.0; 4]);
+                }
+                icons::draw(&mut self.ui, Icon::Grid, ir.inset(11.0), col);
+                label = "Customize";
+                if it.clicked {
+                    self.tools_open = true;
+                }
             }
+            let lcol = self.ui.c(p.text_secondary, 1.0);
+            self.ui.text_mid(x + cell_w * 0.5, r.y + 62.0, label, 11.0, lcol, false, Align::Center);
+        }
+        if let Some(t) = clicked {
+            self.begin_tool(t);
+        }
+    }
+
+    /// Full tool sheet in three sections, 4 columns, scrollable (Snapseed "Tools" tab).
+    fn draw_tools_sheet(&mut self, bottom: f32) {
+        let p = self.palette;
+        let w = self.ui.width;
+        let h = self.ui.height;
+        let top = (h * 0.34).max(TOP_H + 40.0);
+        let sheet = Rect::new(0.0, top, w, bottom - top);
+        // tap outside closes
+        let outside = Rect::new(0.0, 0.0, w, top);
+        if self.ui.interact(hash_id("sheet-outside"), outside).clicked {
+            self.tools_open = false;
+            return;
+        }
+        self.ui.rect(sheet, self.ui.c(p.surface, 1.0), 18.0);
+        self.ui.rect(Rect::new(w * 0.5 - 24.0, top + 8.0, 48.0, 4.0), self.ui.c(p.divider, 1.0), 2.0);
+        let sections: [(&str, &[Tool]); 3] = [
+            ("Adjust & Correct", &[Tool::TuneImage, Tool::Detail, Tool::Curves, Tool::WhiteBalance, Tool::LensBlur, Tool::Vignette]),
+            ("Retouch & Transform", &[Tool::Selective, Tool::Brush, Tool::Healing, Tool::Portrait, Tool::Crop, Tool::Rotate, Tool::Expand]),
+            ("Style", &[Tool::GrainyFilm, Tool::GlamourGlow, Tool::Retrolux, Tool::Vintage, Tool::BlackAndWhite, Tool::HdrScape, Tool::Drama, Tool::Noir, Tool::Grunge, Tool::LensFlare, Tool::DoubleExposure, Tool::Text, Tool::Frames]),
+        ];
+        let view = Rect::new(0.0, top + 20.0, w, sheet.h - 20.0);
+        let cols = 4usize;
+        let gap = 8.0;
+        let pad = 14.0;
+        let cell_w = (w - pad * 2.0 - gap * (cols as f32 - 1.0)) / cols as f32;
+        let cell_h = 82.0;
+        // content height
+        let mut content_h = 8.0;
+        for (_, tools) in &sections {
+            content_h += 30.0 + ((tools.len() + cols - 1) / cols) as f32 * (cell_h + gap) + 8.0;
+        }
+        // vertical drag / wheel scroll
+        let max_off = (content_h - view.h).max(0.0);
+        if self.ui.input_enabled && self.ui.pointer_down && view.contains(self.ui.press_pos) && self.ui.pointer_dy.abs() > 0.0 {
+            self.sheet_scroll = (self.sheet_scroll - self.ui.pointer_dy).clamp(0.0, max_off);
+        }
+        if self.ui.input_enabled && !self.ui.pointer_down && self.ui.scroll.abs() > 0.01 {
+            self.sheet_scroll = (self.sheet_scroll + self.ui.scroll * 28.0).clamp(0.0, max_off);
+        }
+        self.sheet_scroll = self.sheet_scroll.clamp(0.0, max_off);
+        let mut clicked: Option<Tool> = None;
+        self.ui.push_clip(view);
+        let mut y = view.y + 8.0 - self.sheet_scroll;
+        for (title, tools) in &sections {
+            self.ui.text(pad + 2.0, y + 4.0, title, 13.0, self.ui.c(p.text_secondary, 1.0), true, Align::Left);
+            y += 30.0;
+            for (k, tool) in tools.iter().enumerate() {
+                let (row, col) = (k / cols, k % cols);
+                let x = pad + col as f32 * (cell_w + gap);
+                let cy = y + row as f32 * (cell_h + gap);
+                let cell = Rect::new(x, cy, cell_w, cell_h);
+                if cy + cell_h < view.y || cy > view.bottom() {
+                    continue;
+                }
+                let it = self.ui.interact(hash_id(&format!("sheet-tool-{}", tool.name())), cell);
+                let bg = if it.pressed { self.ui.c(p.accent, 0.22) } else { self.ui.c(p.surface_elevated, 1.0) };
+                self.ui.rect(cell, bg, 12.0);
+                let ic = if it.pressed { self.ui.c(p.accent, 1.0) } else { self.ui.c(p.text, 1.0) };
+                icons::draw(&mut self.ui, icons::tool_icon(*tool), Rect::new(cell.cx() - 15.0, cell.y + 12.0, 30.0, 30.0), ic);
+                self.ui.text_mid(cell.cx(), cell.y + 62.0, tool.name(), 10.5, self.ui.c(p.text_secondary, 1.0), false, Align::Center);
+                if it.clicked {
+                    clicked = Some(*tool);
+                }
+            }
+            y += ((tools.len() + cols - 1) / cols) as f32 * (cell_h + gap) + 8.0;
         }
         self.ui.pop_clip();
-        self.ui.scroll_x("tools-x", r, &mut self.car_tools.offset, content_w);
         if let Some(t) = clicked {
             self.begin_tool(t);
         }
@@ -720,7 +784,8 @@ impl App {
                 if it.active && self.ui.pointer_down {
                     let (dx, dy) = (self.ui.pointer_dx, self.ui.pointer_dy);
                     let n = TUNE_PARAMS.len();
-                    if dy.abs() > dx.abs() {
+                    let axis = lock_axis(&mut sess.swipe, true, dx, dy);
+                    if axis == 2 {
                         sess.scroll[1] += dy;
                         let step = 36.0;
                         while sess.scroll[1] > step {
@@ -731,7 +796,7 @@ impl App {
                             *sel = (*sel + n - 1) % n;
                             sess.scroll[1] += step;
                         }
-                    } else if dx != 0.0 {
+                    } else if axis == 1 && dx != 0.0 {
                         let v = super::panels::tune_ref(tune, *sel);
                         let nv = (*v + dx * 200.0 / fit.w.max(1.0)).clamp(-100.0, 100.0);
                         if (nv - *v).abs() > 1e-4 {
@@ -741,6 +806,7 @@ impl App {
                     }
                 } else if !self.ui.pointer_down {
                     sess.scroll[1] = 0.0;
+                    lock_axis(&mut sess.swipe, false, 0.0, 0.0);
                 }
                 let val = *super::panels::tune_ref(tune, *sel);
                 let label = format!("{}  {:+.0}", TUNE_PARAMS[*sel], val);
@@ -810,11 +876,80 @@ impl App {
                     self.ui.line(tx, ty + 5.0, tx, ty + 20.0, 2.0, col);
                 }
             }
-            _ => {}
+            _ => {
+                changed |= swipe_gesture(&mut self.ui, sess, fit);
+            }
         }
         changed
     }
 
+}
+
+/// Decide (and remember) whether a drag is horizontal or vertical.
+fn lock_axis(sw: &mut Swipe, down: bool, dx: f32, dy: f32) -> u8 {
+    if !down {
+        *sw = Swipe { sel: sw.sel, ..Swipe::default() };
+        return 0;
+    }
+    if sw.axis == 0 {
+        sw.mx += dx;
+        sw.my += dy;
+        if sw.mx.abs().max(sw.my.abs()) > 8.0 {
+            sw.axis = if sw.my.abs() > sw.mx.abs() { 2 } else { 1 };
+        }
+    }
+    sw.axis
+}
+
+/// Snapseed-style canvas gesture for every tool with plain parameters:
+/// vertical swipe picks the parameter, horizontal swipe changes its value.
+fn swipe_gesture(ui: &mut Ui, sess: &mut ToolSession, fit: Rect) -> bool {
+    let n = sess.swipe_params().len();
+    if n == 0 {
+        return false;
+    }
+    let p = ui.palette;
+    let it = ui.interact(hash_id("canvas-swipe"), fit);
+    let down = it.active && ui.pointer_down;
+    let (dx, dy) = (ui.pointer_dx, ui.pointer_dy);
+    let axis = lock_axis(&mut sess.swipe, down, dx, dy);
+    if sess.swipe.sel >= n {
+        sess.swipe.sel = 0;
+    }
+    let mut changed = false;
+    if down && axis == 2 && n > 1 {
+        sess.swipe.acc += dy;
+        let step = 36.0;
+        while sess.swipe.acc > step {
+            sess.swipe.sel = (sess.swipe.sel + 1) % n;
+            sess.swipe.acc -= step;
+        }
+        while sess.swipe.acc < -step {
+            sess.swipe.sel = (sess.swipe.sel + n - 1) % n;
+            sess.swipe.acc += step;
+        }
+    }
+    let sel = sess.swipe.sel;
+    let mut ps = sess.swipe_params();
+    let Some((name, v, lo, hi)) = ps.get_mut(sel).map(|(a, b, c, d)| (*a, &mut **b, *c, *d)) else {
+        return false;
+    };
+    if down && axis == 1 && dx != 0.0 {
+        let nv = (*v + dx * (hi - lo) / fit.w.max(1.0)).clamp(lo, hi);
+        if (nv - *v).abs() > 1e-4 {
+            *v = nv;
+            changed = true;
+        }
+    }
+    let label = if lo < 0.0 {
+        format!("{name}  {:+.0}", *v)
+    } else {
+        format!("{name}  {:.0}", *v)
+    };
+    let bar = Rect::new(fit.x, fit.y, fit.w, 34.0);
+    ui.rect(bar, [0.0, 0.0, 0.0, 0.55], 0.0);
+    ui.text_mid(bar.cx(), bar.cy(), &label, 15.0, ui.c(p.text, 1.0), true, Align::Center);
+    changed
 }
 
 #[allow(clippy::too_many_arguments)]

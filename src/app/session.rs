@@ -199,10 +199,22 @@ pub enum SessionKind {
     },
 }
 
+/// State of the Snapseed-style swipe gesture on the canvas.
+#[derive(Clone, Copy, Default)]
+pub struct Swipe {
+    /// 0 = undecided, 1 = horizontal (value), 2 = vertical (pick parameter)
+    pub axis: u8,
+    pub mx: f32,
+    pub my: f32,
+    pub acc: f32,
+    pub sel: usize,
+}
+
 pub struct ToolSession {
     pub kind: SessionKind,
     /// Two horizontal scroll offsets for chip rows.
     pub scroll: [f32; 2],
+    pub swipe: Swipe,
 }
 
 fn identity_curve() -> Vec<[f32; 2]> {
@@ -291,7 +303,7 @@ impl ToolSession {
             },
             Tool::Portrait => SessionKind::Portrait { smooth: 35.0, glow: 20.0, warmth: 0.0 },
         };
-        ToolSession { kind, scroll: [0.0, 0.0] }
+        ToolSession { kind, scroll: [0.0, 0.0], swipe: Swipe::default() }
     }
 
     pub fn tool(&self) -> Tool {
@@ -335,6 +347,65 @@ impl ToolSession {
 
     /// Steps used for live preview (crop shows the full transformed image so
     /// the crop overlay can be drawn on top of it).
+    /// Parameters adjustable with the canvas swipe gesture: (name, value, min, max).
+    /// Tools with their own canvas interaction (crop, selective, brush, …) return none.
+    pub fn swipe_params(&mut self) -> Vec<(&'static str, &mut f32, f32, f32)> {
+        match &mut self.kind {
+            SessionKind::Detail { p } => vec![
+                ("Structure", &mut p.structure, -100.0, 100.0),
+                ("Sharpening", &mut p.sharpening, 0.0, 100.0),
+            ],
+            SessionKind::WhiteBalance { p } => vec![
+                ("Temperature", &mut p.temperature, -100.0, 100.0),
+                ("Tint", &mut p.tint, -100.0, 100.0),
+            ],
+            SessionKind::Rotate { straighten, .. } => vec![("Straighten", straighten, -45.0, 45.0)],
+            SessionKind::Expand { amount } => vec![("All Sides", amount, 0.0, 40.0)],
+            SessionKind::LensBlur { strength, transition, .. } => vec![
+                ("Blur Strength", strength, 0.0, 100.0),
+                ("Transition", transition, 0.0, 100.0),
+            ],
+            SessionKind::Vignette { p } => vec![
+                ("Amount", &mut p.amount, -100.0, 100.0),
+                ("Size", &mut p.size, 10.0, 90.0),
+            ],
+            SessionKind::Hdr { strength } => vec![("Strength", strength, 0.0, 100.0)],
+            SessionKind::Glow { glow, warmth } => vec![
+                ("Glow", glow, 0.0, 100.0),
+                ("Warmth", warmth, -100.0, 100.0),
+            ],
+            SessionKind::Drama { texture, brightness, saturation } => vec![
+                ("Texture", texture, 0.0, 100.0),
+                ("Brightness", brightness, -100.0, 100.0),
+                ("Saturation", saturation, -100.0, 100.0),
+            ],
+            SessionKind::Grunge { strength, .. } => vec![("Strength", strength, 0.0, 100.0)],
+            SessionKind::GrainyFilm { grain, .. } => vec![("Grain", grain, 0.0, 100.0)],
+            SessionKind::Noir { contrast, grain, vignette } => vec![
+                ("Contrast", contrast, 0.0, 100.0),
+                ("Grain", grain, 0.0, 100.0),
+                ("Vignette", vignette, 0.0, 100.0),
+            ],
+            SessionKind::Retrolux { intensity, .. } => vec![("Intensity", intensity, 0.0, 100.0)],
+            SessionKind::Vintage { intensity, .. } => vec![("Intensity", intensity, 0.0, 100.0)],
+            SessionKind::Portrait { smooth, glow, warmth } => vec![
+                ("Smooth", smooth, 0.0, 100.0),
+                ("Glow", glow, 0.0, 100.0),
+                ("Warmth", warmth, -100.0, 100.0),
+            ],
+            SessionKind::Look { strength, .. } => vec![("Strength", strength, 0.0, 100.0)],
+            SessionKind::DoubleExposure { opacity, .. } => vec![("Opacity", opacity, 0.0, 100.0)],
+            SessionKind::Bw { p, .. } => vec![
+                ("Contrast", &mut p.contrast, -100.0, 100.0),
+                ("Red", &mut p.red_mix, -100.0, 100.0),
+                ("Green", &mut p.green_mix, -100.0, 100.0),
+                ("Blue", &mut p.blue_mix, -100.0, 100.0),
+                ("Tint", &mut p.tint, -100.0, 100.0),
+            ],
+            _ => Vec::new(),
+        }
+    }
+
     pub fn preview_steps(&self) -> Vec<EditStep> {
         match &self.kind {
             SessionKind::Crop { turns, flip_h, flip_v, straighten, .. } => {
@@ -525,5 +596,91 @@ impl ToolSession {
 
     pub fn has_steps(&self) -> bool {
         !self.commit_steps().is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::steps::{build_linear, Stroke};
+    use crate::theme::Tool;
+    use image::RgbaImage;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    fn test_img(w: u32, h: u32) -> RgbaImage {
+        RgbaImage::from_fn(w, h, |x, y| {
+            image::Rgba([(x * 37 % 256) as u8, (y * 91 % 256) as u8, ((x + y) * 13 % 256) as u8, 255])
+        })
+    }
+
+    fn exercise(mut s: ToolSession, w: u32, h: u32, mode: u8) -> Result<(), String> {
+        if mode > 0 {
+            for (_, v, lo, hi) in s.swipe_params() {
+                *v = if mode == 1 { lo } else { hi };
+            }
+            if let SessionKind::Tune { p, .. } = &mut s.kind {
+                let v = if mode == 1 { -100.0 } else { 100.0 };
+                p.brightness = v;
+                p.contrast = v;
+                p.saturation = v;
+                p.ambiance = v;
+                p.highlights = v;
+                p.shadows = v;
+                p.warmth = v;
+            }
+        }
+        match &mut s.kind {
+            SessionKind::Healing { strokes, .. } | SessionKind::Brush { strokes, .. } => {
+                strokes.push(Stroke { x: 0.5, y: 0.5, r: 0.1 });
+                strokes.push(Stroke { x: 0.0, y: 1.0, r: 0.6 });
+            }
+            SessionKind::DoubleExposure { img, .. } => *img = Some(Arc::new(test_img(33, 21))),
+            _ => {}
+        }
+        let base = test_img(w, h);
+        for steps in [s.commit_steps(), s.preview_steps()] {
+            let out = build_linear(&base, &steps, None);
+            if out.width == 0 || out.height == 0 {
+                return Err("empty output".into());
+            }
+            if out.data.iter().any(|px| px.iter().any(|c| !c.is_finite())) {
+                return Err("non-finite pixels".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Every tool, odd/tiny image sizes, default / min / max parameters: no panics, no NaN.
+    #[test]
+    fn all_tools_survive_extremes() {
+        let mut fails: Vec<String> = Vec::new();
+        for tool in Tool::all() {
+            for (w, h) in [(1u32, 1u32), (2, 3), (7, 5), (97, 61), (240, 160)] {
+                for mode in 0..3u8 {
+                    let t = *tool;
+                    let r = catch_unwind(AssertUnwindSafe(|| exercise(ToolSession::new(t), w, h, mode)));
+                    match r {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => fails.push(format!("{} {w}x{h} mode{mode}: {e}", tool.name())),
+                        Err(_) => fails.push(format!("{} {w}x{h} mode{mode}: PANIC", tool.name())),
+                    }
+                }
+            }
+        }
+        for look in Look::all() {
+            for (w, h) in [(1u32, 1u32), (7, 5), (97, 61)] {
+                for st in [0.0f32, 50.0, 100.0] {
+                    let l = *look;
+                    let s = ToolSession { kind: SessionKind::Look { look: l, strength: st }, scroll: [0.0; 2], swipe: Swipe::default() };
+                    let r = catch_unwind(AssertUnwindSafe(|| exercise(s, w, h, 0)));
+                    match r {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => fails.push(format!("look {} {w}x{h}: {e}", look.name())),
+                        Err(_) => fails.push(format!("look {} {w}x{h} strength {st}: PANIC", look.name())),
+                    }
+                }
+            }
+        }
+        assert!(fails.is_empty(), "{} failures:\n{}", fails.len(), fails.join("\n"));
     }
 }

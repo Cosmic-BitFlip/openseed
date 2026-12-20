@@ -1,26 +1,11 @@
-//! File browser (Open screen), Camera screen, Settings, and modal dialogs.
+//! Open screen, Camera screen, Settings, and modal dialogs.
 
 use super::panels::chip_row;
 use super::*;
 use crate::camera::{CONTROL_NAMES, CONTROL_OPTIONS, OUT_H, OUT_W};
 use crate::icons::{self, Icon};
 use crate::ui::{hash_id, Align, BtnStyle, Rect};
-use std::path::PathBuf;
 use std::time::Instant;
-
-const CELL_W: f32 = 164.0;
-const CELL_H: f32 = 150.0;
-const CELL_GAP: f32 = 12.0;
-
-fn format_size(b: u64) -> String {
-    if b >= 1024 * 1024 {
-        format!("{:.1} MB", b as f64 / (1024.0 * 1024.0))
-    } else if b >= 1024 {
-        format!("{:.0} KB", b as f64 / 1024.0)
-    } else {
-        format!("{b} B")
-    }
-}
 
 fn truncate(ui: &mut Ui, s: &str, size: f32, bold: bool, max_w: f32) -> String {
     if ui.text_width_bold(s, size, bold) <= max_w {
@@ -42,278 +27,68 @@ fn truncate(ui: &mut Ui, s: &str, size: f32, bold: bool, max_w: f32) -> String {
 
 impl App {
     // ============================================================
-    // Open screen (file browser)
+    // Open screen (Snapseed-style start page; files come from the external picker)
     // ============================================================
+
     pub fn draw_open(&mut self) {
         let p = self.palette;
         let (w, h) = (self.ui.width, self.ui.height);
-        let picking = self.pick_mode == PickMode::DoubleExposure;
+        let busy = self.picker.is_some();
 
-        // Load a couple of thumbnails per frame
-        self.fb_process_thumbs(2);
-
-        // ---------------- Top bar ----------------
-        self.ui.rect(Rect::new(0.0, 0.0, w, TOP_H), self.ui.c(p.surface, 1.0), 0.0);
-        self.ui.rect(Rect::new(0.0, TOP_H - 1.0, w, 1.0), self.ui.c(p.divider, 1.0), 0.0);
-
-        if picking {
-            if self.ui.icon_button("pick-back", Rect::new(10.0, 8.0, 40.0, 40.0), false, true, |ui, r, col| {
-                icons::draw(ui, Icon::Back, r, col)
-            }) {
-                self.pick_mode = PickMode::None;
-                self.screen = Screen::Editor;
-            }
-            self.ui.text(60.0, 10.0, "Choose second image", 18.0, self.ui.c(p.text, 1.0), true, Align::Left);
-            self.ui.text(60.0, 32.0, "Double Exposure · pick a photo to blend on top", 12.0, self.ui.c(p.text_secondary, 1.0), false, Align::Left);
-        } else {
-            // Logo mark
-            let logo = Rect::new(16.0, 12.0, 32.0, 32.0);
-            self.ui.rect(logo, self.ui.c(p.accent, 1.0), 9.0);
-            let logo_col = self.ui.c(p.bg, 1.0);
-            icons::draw(&mut self.ui, Icon::Tune, logo.inset(6.0), logo_col);
-            self.ui.text(58.0, 8.0, "OpenSeed", 20.0, self.ui.c(p.text, 1.0), true, Align::Left);
-            self.ui.text(59.0, 31.0, "Snapseed for Wayland · Noctil OLED", 11.5, self.ui.c(p.text_secondary, 1.0), false, Align::Left);
-
-            // Camera button
-            let cam_btn = Rect::new(w - 128.0, 10.0, 118.0, 36.0);
-            if self.ui.button("open-camera", cam_btn, "    Camera", BtnStyle::Primary, 14.0) {
-                self.start_camera();
-            }
-            let ic_col = self.ui.c(p.bg, 1.0);
-            icons::draw(&mut self.ui, Icon::Camera, Rect::new(cam_btn.x + 14.0, cam_btn.y + 9.0, 18.0, 18.0), ic_col);
-            // Settings button
-            if self.ui.icon_button("open-settings", Rect::new(w - 128.0 - 44.0, 8.0, 40.0, 40.0), false, true, |ui, r, col| {
-                icons::draw(ui, Icon::Settings, r, col)
-            }) {
-                self.settings_return = Screen::Open;
-                self.screen = Screen::Settings;
-            }
-            // Shortcuts button
-            if self.ui.icon_button("open-shortcuts", Rect::new(w - 128.0 - 88.0, 8.0, 40.0, 40.0), false, true, |ui, r, col| {
-                ui.text_mid(r.cx(), r.cy(), "?", 17.0, col, true, Align::Center);
-            }) {
-                self.shortcuts_open = true;
-            }
-        }
-
-        // ---------------- Path row ----------------
-        let row_y = TOP_H + 10.0;
-        let mut nav: Option<PathBuf> = None;
-        if self.ui.icon_button("fb-up", Rect::new(12.0, row_y, 38.0, 38.0), false, self.fb.dir.parent().is_some(), |ui, r, col| {
-            icons::draw(ui, Icon::Up, r, col)
+        // Top bar: wordmark left, help + settings right (flat, like Snapseed)
+        self.ui.text_mid(20.0, TOP_H * 0.5, "OpenSeed", 22.0, self.ui.c(p.text, 1.0), true, Align::Left);
+        if self.ui.icon_button("open-settings", Rect::new(w - 50.0, 8.0, 40.0, 40.0), false, true, |ui, r, col| {
+            icons::draw(ui, Icon::Settings, r, col)
         }) {
-            self.fb_up();
+            self.settings_return = Screen::Open;
+            self.screen = Screen::Settings;
         }
-        if self.ui.icon_button("fb-home", Rect::new(54.0, row_y, 38.0, 38.0), false, true, |ui, r, col| {
-            icons::draw(ui, Icon::Home, r, col)
+        if self.ui.icon_button("open-shortcuts", Rect::new(w - 94.0, 8.0, 40.0, 40.0), false, true, |ui, r, col| {
+            ui.text_mid(r.cx(), r.cy(), "?", 17.0, col, true, Align::Center);
         }) {
-            let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-            nav = Some(PathBuf::from(home));
+            self.shortcuts_open = true;
         }
-        let go_w = 60.0;
-        let path_r = Rect::new(100.0, row_y, (w - 100.0 - go_w - 10.0 - 16.0).max(80.0), 38.0);
-        let was_focused = self.ui.focus_id == Some(hash_id("fb-path"));
-        self.ui.text_input("fb-path", path_r, &mut self.fb.path_edit, "Path to folder or image…", 400);
+
+        // Centre hint
+        let cy = h * 0.38;
+        self.ui.text_mid(w * 0.5, cy, "Open a photo to start editing", 16.0, self.ui.c(p.text_secondary, 1.0), false, Align::Center);
+        if busy {
+            self.ui.text_mid(w * 0.5, cy + 26.0, "Choosing a photo…", 13.0, self.ui.c(p.accent, 1.0), false, Align::Center);
+        }
+
+        // Fallback: type a path (always available, handy without a picker)
+        let pw = (w - 40.0).clamp(120.0, 520.0);
+        let px = (w - pw) * 0.5;
+        let field = Rect::new(px, h - 210.0, pw - 76.0, 40.0);
+        let was_focused = self.ui.focus_id == Some(hash_id("open-path"));
+        self.ui.text_input("open-path", field, &mut self.open_path, "…or type a path to an image", 400);
         let mut go = false;
         if was_focused && self.ui.focus_id.is_none() && !self.ui.just_pressed && self.ui.submit {
-            // Enter ended editing — treat as Go
             go = true;
         }
-        if self.ui.button("fb-go", Rect::new(path_r.right() + 8.0, row_y, go_w, 38.0), "Go", BtnStyle::Secondary, 13.0) {
+        if self.ui.button("open-go", Rect::new(field.right() + 8.0, field.y, 68.0, 40.0), "Open", BtnStyle::Secondary, 13.0) {
             go = true;
         }
-        if go {
-            let input = self.fb.path_edit.trim().to_string();
-            let expanded = if let Some(rest) = input.strip_prefix("~/") {
-                let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-                format!("{home}/{rest}")
-            } else if input == "~" {
-                std::env::var("HOME").unwrap_or_else(|_| ".".into())
-            } else {
-                input.clone()
-            };
-            let path = PathBuf::from(&expanded);
-            if path.is_dir() {
-                nav = Some(path);
-            } else if path.is_file() {
-                if self.pick_mode == PickMode::DoubleExposure {
-                    self.pick_second_image(&path);
-                    return;
-                } else if self.open_image_path(&path) {
-                    return;
-                }
-            } else {
-                self.toast(format!("Not found: {}", expanded), ToastKind::Error);
-            }
-        }
-        if let Some(n) = nav.take() {
-            self.fb_load(n);
+        if go && !self.open_path.trim().is_empty() {
+            self.open_typed_path();
         }
 
-        // ---------------- Shortcuts + search ----------------
-        let row2_y = row_y + 48.0;
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-        let hpath = PathBuf::from(&home);
-        let mut shorts: Vec<(String, PathBuf)> = Vec::new();
-        for (label, path) in [
-            ("Pictures", hpath.join("Pictures")),
-            ("DCIM", hpath.join("DCIM/Camera")),
-            ("Downloads", hpath.join("Downloads")),
-            ("Download", hpath.join("Download")),
-            ("Home", hpath.clone()),
-            ("/sdcard/Pictures", PathBuf::from("/sdcard/Pictures")),
-        ] {
-            if path.is_dir() && !shorts.iter().any(|(_, p)| *p == path) {
-                shorts.push((label.to_string(), path));
-            }
+        // Bottom actions: Camera pill + green ADD PHOTO (as in Snapseed)
+        let cam = Rect::new(px, h - 150.0, pw, 44.0);
+        if self.ui.button("open-camera", cam, "Camera", BtnStyle::Secondary, 14.0) {
+            self.start_camera();
         }
-        let search_w = 200.0;
-        let chips_r = Rect::new(12.0, row2_y, (w - 24.0 - search_w - 12.0).max(120.0), 30.0);
-        let labels: Vec<&str> = shorts.iter().map(|(l, _)| l.as_str()).collect();
-        let cur_sel = shorts.iter().position(|(_, p)| *p == self.fb.dir).unwrap_or(usize::MAX);
-        let sel_idx = if cur_sel == usize::MAX { 99 } else { cur_sel };
-        if let Some(i) = chip_row(&mut self.ui, "fb-shorts", chips_r, &labels, sel_idx, &mut self.car_strip.offset) {
-            if let Some((_, path)) = shorts.get(i) {
-                nav = Some(path.clone());
-            }
+        let add = Rect::new(px, h - 94.0, pw, 56.0);
+        if self.ui.button("open-add", add, "ADD PHOTO", BtnStyle::Primary, 15.0) && !busy {
+            self.start_picker(PickMode::None);
         }
-        let search_r = Rect::new(w - 12.0 - search_w, row2_y, search_w, 30.0);
-        self.ui.text_input("fb-search", search_r, &mut self.fb.search, "Search this folder…", 60);
-        if let Some(n) = nav.take() {
-            self.fb_load(n);
-        }
-
-        // ---------------- Grid ----------------
-        let list_y = row2_y + 42.0;
-        let content = Rect::new(12.0, list_y, (w - 24.0).max(50.0), (h - 36.0 - list_y).max(60.0));
-        let q = self.fb.search.trim().to_lowercase();
-        let visible: Vec<usize> = (0..self.fb.entries.len())
-            .filter(|&i| q.is_empty() || self.fb.entries[i].name.to_lowercase().contains(&q))
-            .collect();
-
-        if let Some(err) = &self.fb.error {
-            self.ui.text_mid(w * 0.5, content.cy() - 12.0, err, 15.0, self.ui.c(p.error, 1.0), false, Align::Center);
-            self.ui.text_mid(w * 0.5, content.cy() + 14.0, "Use Up or a shortcut above to navigate elsewhere.", 12.5, self.ui.c(p.text_secondary, 1.0), false, Align::Center);
-        } else if visible.is_empty() {
-            let msg = if self.fb.entries.is_empty() {
-                "This folder has no images or subfolders"
-            } else {
-                "No files match your search"
-            };
-            self.ui.text_mid(w * 0.5, content.cy() - 10.0, msg, 15.0, self.ui.c(p.text_secondary, 1.0), false, Align::Center);
-            self.ui.text_mid(w * 0.5, content.cy() + 14.0, "Use Up or a shortcut above to pick another folder.", 12.0, self.ui.c(p.text_disabled, 1.0), false, Align::Center);
-        } else {
-            let cols = ((content.w + CELL_GAP) / (CELL_W + CELL_GAP)).floor().max(1.0) as usize;
-            let rows = (visible.len() + cols - 1) / cols;
-            let total_h = rows as f32 * (CELL_H + CELL_GAP) + 8.0;
-            let max_scroll = (total_h - content.h).max(0.0);
-            if self.ui.input_enabled && content.contains(self.ui.pointer) && self.ui.scroll.abs() > 0.01 {
-                self.fb.grid_scroll += self.ui.scroll * 76.0;
-            }
-            // Touch / drag scrolling: a press that started inside the grid and moved
-            // past the click slop scrolls the list (and cancels the click).
-            if self.ui.input_enabled
-                && self.ui.pointer_down
-                && self.ui.drag_exceeded
-                && content.contains(self.ui.press_pos)
-            {
-                self.fb.grid_scroll -= self.ui.pointer_dy;
-            }
-            self.fb.grid_scroll = self.fb.grid_scroll.clamp(0.0, max_scroll);
-            let grid_w = cols as f32 * CELL_W + (cols - 1) as f32 * CELL_GAP;
-            let gx0 = content.x + ((content.w - grid_w) * 0.5).max(0.0);
-
-            let mut clicked_entry: Option<usize> = None;
-            self.ui.push_clip(content);
-            let scroll = self.fb.grid_scroll;
-            for (k, &idx) in visible.iter().enumerate() {
-                let col = k % cols;
-                let row = k / cols;
-                let x = gx0 + col as f32 * (CELL_W + CELL_GAP);
-                let y = content.y + row as f32 * (CELL_H + CELL_GAP) - scroll;
-                if y + CELL_H < content.y || y > content.bottom() {
-                    continue;
-                }
-                let cell = Rect::new(x, y, CELL_W, CELL_H);
-                let e = &self.fb.entries[idx];
-                let it = self.ui.interact(hash_id(&format!("fb-e-{idx}")), cell);
-                let (fill, border) = if it.pressed {
-                    (self.ui.c(p.surface_elevated, 1.0), self.ui.c(p.accent, 1.0))
-                } else if it.hovered {
-                    (self.ui.c(p.surface_elevated, 1.0), self.ui.c(p.accent, 0.55))
-                } else {
-                    (self.ui.c(p.surface, 1.0), self.ui.c(p.divider, 1.0))
-                };
-                self.ui.card(cell, fill, border, 10.0);
-                let img_area = Rect::new(cell.x + 8.0, cell.y + 8.0, CELL_W - 16.0, 96.0);
-                if e.is_dir {
-                    let folder_col = self.ui.c(p.accent, 0.9);
-                    icons::draw(&mut self.ui, Icon::Folder, Rect::new(img_area.cx() - 28.0, img_area.y + 18.0, 56.0, 56.0), folder_col);
-                } else if let Some((Some(tex), Some((tw, th)))) = e.thumb.map(|t| (Some(t), e.thumb_size)) {
-                    let f = img_area.fit(tw as f32, th as f32);
-                    self.ui.image(tex, f, 6.0);
-                } else {
-                    // placeholder while thumb loads / on failure
-                    let ph_bg = self.ui.c(p.bg, 0.7);
-                    self.ui.rect(img_area, ph_bg, 6.0);
-                    let ph_col = self.ui.c(p.text_disabled, 1.0);
-                    icons::draw(&mut self.ui, Icon::Image, Rect::new(img_area.cx() - 16.0, img_area.cy() - 16.0, 32.0, 32.0), ph_col);
-                }
-                let name = truncate(&mut self.ui, &e.name, 12.0, false, CELL_W - 20.0);
-                self.ui.text(cell.x + 10.0, cell.y + 110.0, &name, 12.0, self.ui.c(p.text, 1.0), false, Align::Left);
-                let meta = if e.is_dir { "Folder".to_string() } else { format_size(e.size) };
-                self.ui.text(cell.x + 10.0, cell.y + 128.0, &meta, 10.5, self.ui.c(p.text_disabled, 1.0), false, Align::Left);
-                if e.is_image && !e.thumb_tried {
-                    let txt = "loading…";
-                    let tw = self.ui.text_width(txt, 10.0);
-                    self.ui.text(cell.right() - 10.0 - tw, cell.y + 128.0, txt, 10.0, self.ui.c(p.text_disabled, 1.0), false, Align::Left);
-                }
-                if it.clicked {
-                    clicked_entry = Some(idx);
-                }
-            }
-            self.ui.pop_clip();
-
-            // Scrollbar
-            if max_scroll > 0.5 {
-                let track = Rect::new(content.right() - 4.0, content.y, 4.0, content.h);
-                self.ui.rect(track, self.ui.c(p.divider, 0.6), 2.0);
-                let th = (content.h * (content.h / total_h)).max(28.0);
-                let ty = content.y + (self.fb.grid_scroll / max_scroll) * (content.h - th);
-                self.ui.rect(Rect::new(track.x, ty, 4.0, th), self.ui.c(p.accent, 0.85), 2.0);
-            }
-            if let Some(i) = clicked_entry {
-                self.fb_activate(i);
-                if self.screen != Screen::Open {
-                    return;
-                }
-            }
-        }
-
-        // ---------------- Bottom status bar ----------------
-        let bar = Rect::new(0.0, h - 32.0, w, 32.0);
-        self.ui.rect(bar, self.ui.c(p.surface, 1.0), 0.0);
-        self.ui.rect(Rect::new(0.0, bar.y, w, 1.0), self.ui.c(p.divider, 1.0), 0.0);
-        let hint = format!(
-            "{} item(s) · Click a photo to edit · Scroll to browse · JPG PNG WebP BMP GIF TIFF{}",
-            visible.len(),
-            if self.fb.truncated { " · showing first 300" } else { "" }
-        );
-        self.ui.text_mid(14.0, bar.cy(), &hint, 11.5, self.ui.c(p.text_secondary, 1.0), false, Align::Left);
-        self.ui.text_mid(w - 14.0, bar.cy(), "Esc: shortcuts", 11.5, self.ui.c(p.text_disabled, 1.0), false, Align::Right);
 
         if self.ui.focus_id.is_none()
             && !self.shortcuts_open
             && self.ui.keys.iter().any(|k| matches!(k, crate::ui::Key::Escape))
         {
-            if picking {
-                self.pick_mode = PickMode::None;
-                self.screen = Screen::Editor;
-            } else {
-                self.shortcuts_open = true;
-                // Consume the key so the freshly opened dialog doesn't close itself.
-                self.ui.keys.retain(|k| !matches!(k, crate::ui::Key::Escape));
-            }
+            self.shortcuts_open = true;
+            self.ui.keys.retain(|k| !matches!(k, crate::ui::Key::Escape));
         }
     }
 
@@ -786,6 +561,7 @@ impl App {
             self.discard_open = false;
             self.session = None;
             self.steps.clear();
+            self.steps_rev += 1;
             self.redo.clear();
             self.base = None;
             self.preview_base = None;

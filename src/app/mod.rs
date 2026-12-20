@@ -73,45 +73,20 @@ pub struct Carousel {
     pub offset: f32,
 }
 
-pub struct FbEntry {
-    pub name: String,
-    pub path: PathBuf,
-    pub is_dir: bool,
-    pub is_image: bool,
-    pub size: u64,
-    pub thumb: Option<TexId>,
-    pub thumb_size: Option<(u32, u32)>,
-    pub thumb_tried: bool,
+/// External file-picker running in a background thread (luciole, zenity, …).
+pub struct PickerJob {
+    pub rx: std::sync::mpsc::Receiver<PickerResult>,
 }
 
-pub struct FileBrowser {
-    pub dir: PathBuf,
-    pub entries: Vec<FbEntry>,
-    pub error: Option<String>,
-    pub truncated: bool,
-    pub scroll: f32,
-    pub path_edit: String,
-    pub search: String,
-    pub grid_scroll: f32,
+pub enum PickerResult {
+    Chosen(PathBuf),
+    Cancelled,
+    /// No external picker could be started; the Open screen shows a path field.
+    Unavailable(String),
 }
 
-impl FileBrowser {
-    fn new() -> Self {
-        FileBrowser {
-            dir: PathBuf::from("."),
-            entries: Vec::new(),
-            error: None,
-            truncated: false,
-            scroll: 0.0,
-            path_edit: String::new(),
-            search: String::new(),
-            grid_scroll: 0.0,
-        }
-    }
-    pub fn pending_thumbs(&self) -> usize {
-        self.entries.iter().filter(|e| e.is_image && !e.thumb_tried).count()
-    }
-}
+/// Live-preview resolutions used while a finger/pointer is down (longest side).
+pub const LIVE_SIZES: [u32; 3] = [420, 280, 180];
 
 pub struct ExportDialog {
     pub open: bool,
@@ -145,9 +120,17 @@ pub struct App {
     pub oled: bool,
     pub screen: Screen,
     pub settings_return: Screen,
-    pub fb_return: Screen,
     pub pick_mode: PickMode,
-    pub fb: FileBrowser,
+    pub picker: Option<PickerJob>,
+    pub open_path: String,
+    pub tools_open: bool,
+    pub sheet_scroll: f32,
+    pub steps_rev: u64,
+    pub cache_full: Option<(u64, LinearImage)>,
+    pub cache_live: Option<(u64, usize, LinearImage)>,
+    pub live_bases: Vec<RgbaImage>,
+    pub live_lvl: usize,
+    pub live_dirty: bool,
     pub base: Option<Arc<RgbaImage>>,
     pub base_path: Option<PathBuf>,
     pub base_name: String,
@@ -216,8 +199,6 @@ impl App {
         }
         let palette = Palette::from_theme(&NoctilTheme::OLED);
         let ui = Ui::new(renderer.srgb_target, palette);
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-        let fb = FileBrowser::new();
         let mut app = App {
             ui,
             renderer,
@@ -226,9 +207,17 @@ impl App {
             oled: true,
             screen: Screen::Open,
             settings_return: Screen::Open,
-            fb_return: Screen::Open,
             pick_mode: PickMode::None,
-            fb,
+            picker: None,
+            open_path: String::new(),
+            tools_open: false,
+            sheet_scroll: 0.0,
+            steps_rev: 0,
+            cache_full: None,
+            cache_live: None,
+            live_bases: Vec::new(),
+            live_lvl: 0,
+            live_dirty: false,
             base: None,
             base_path: None,
             base_name: String::new(),
@@ -271,14 +260,11 @@ impl App {
             dt: 0.016,
             last_frame: Instant::now(),
         };
-        let start_dir = pick_start_dir(&home);
-        app.fb_load(start_dir);
-        if let Some(p) = initial {
-            if p.is_dir() {
-                app.fb_load(p);
-            } else {
+        match initial {
+            Some(p) if p.is_file() => {
                 app.open_image_path(&p);
             }
+            _ => app.start_picker(PickMode::None),
         }
         app.main_loop();
         app.stop_camera();
@@ -333,7 +319,7 @@ impl App {
             || self.ui.focus_id.is_some()
             || self.ui.active_id.is_some()
             || self.screen == Screen::Camera
-            || (self.screen == Screen::Open && self.fb.pending_thumbs() > 0)
+            || self.picker.is_some()
     }
 
     fn draw_frame(&mut self) {
@@ -350,6 +336,7 @@ impl App {
             self.toasts.drain(0..drop);
         }
 
+        self.poll_picker();
         let (w, h) = (self.win.width() as f32, self.win.height() as f32);
         self.ui.begin_frame(w, h, self.dt);
         let p = self.palette;
@@ -442,6 +429,7 @@ impl App {
         self.car_looks.offset = 0.0;
         self.build_look_thumbs(&preview_base);
         self.preview_base = Some(preview_base);
+        self.build_live_bases();
         self.refresh_preview();
         self.export.name = default_export_name(&self.base_name);
         self.export.dir = self.default_export_dir();
@@ -478,23 +466,76 @@ impl App {
     }
 
     pub fn refresh_preview(&mut self) {
-        let Some(pb) = self.preview_base.clone() else {
-            return;
-        };
-        let mut all: Vec<EditStep> = self.steps.clone();
-        if let Some(s) = &self.session {
-            all.extend(s.preview_steps());
-        }
-        let t0 = Instant::now();
-        let img = steps::build_linear(&pb, &all, None);
-        let rgba = steps::linear_to_rgba_vec(&img);
-        self.preview_ms = t0.elapsed().as_secs_f32() * 1000.0;
-        self.preview_w = img.width;
-        self.preview_h = img.height;
-        if img.width > 0 && img.height > 0 {
-            self.renderer.upload_rgba(self.preview_tex, img.width, img.height, &rgba);
-        }
+        self.render_preview(false);
         self.preview_dirty = false;
+        self.live_dirty = false;
+    }
+
+    /// Render the preview. Committed edits are cached (`steps_rev`), so only the
+    /// open tool's draft is recomputed. `live` uses a small image for dragging.
+    pub fn render_preview(&mut self, live: bool) {
+        let t0 = Instant::now();
+        let rev = self.steps_rev;
+        let lvl = self.live_lvl.min(LIVE_SIZES.len() - 1);
+        let committed: LinearImage = if live {
+            match self.cache_live.take() {
+                Some((r, l, img)) if r == rev && l == lvl => img,
+                _ => match self.live_bases.get(lvl) {
+                    Some(b) => steps::build_linear(b, &self.steps, None),
+                    None => return,
+                },
+            }
+        } else {
+            match self.cache_full.take() {
+                Some((r, img)) if r == rev => img,
+                _ => match &self.preview_base {
+                    Some(b) => steps::build_linear(b, &self.steps, None),
+                    None => return,
+                },
+            }
+        };
+        let draft: Vec<EditStep> = self.session.as_ref().map(|s| s.preview_steps()).unwrap_or_default();
+        let (w, h, rgba) = if draft.is_empty() {
+            (committed.width, committed.height, steps::linear_to_rgba_vec(&committed))
+        } else {
+            let mut img = committed.clone();
+            for st in &draft {
+                img = steps::apply_step(img, st);
+            }
+            (img.width, img.height, steps::linear_to_rgba_vec(&img))
+        };
+        if live {
+            self.cache_live = Some((rev, lvl, committed));
+        } else {
+            self.cache_full = Some((rev, committed));
+        }
+        self.preview_w = w;
+        self.preview_h = h;
+        if w > 0 && h > 0 {
+            self.renderer.upload_rgba(self.preview_tex, w, h, &rgba);
+        }
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        self.preview_ms = ms;
+        if live {
+            // Adapt the live resolution to the device speed.
+            if ms > 110.0 && self.live_lvl + 1 < LIVE_SIZES.len() {
+                self.live_lvl += 1;
+            } else if ms < 28.0 && self.live_lvl > 0 {
+                self.live_lvl -= 1;
+            }
+        }
+    }
+
+    fn build_live_bases(&mut self) {
+        self.live_bases.clear();
+        if let Some(pb) = &self.preview_base {
+            for m in LIVE_SIZES {
+                self.live_bases.push(build_preview_base(pb, m));
+            }
+        }
+        self.cache_live = None;
+        self.cache_full = None;
+        self.steps_rev += 1;
     }
 
     pub fn set_preview_max(&mut self, max: u32) {
@@ -506,6 +547,7 @@ impl App {
             let pb = build_preview_base(&base, max);
             self.preview_base = Some(pb);
             self.build_look_thumbs(&self.preview_base.clone().unwrap());
+            self.build_live_bases();
             self.refresh_preview();
         }
     }
@@ -515,6 +557,7 @@ impl App {
     // ------------------------------------------------------------
 
     pub fn begin_tool(&mut self, tool: Tool) {
+        self.tools_open = false;
         self.session = Some(ToolSession::new(tool));
         if let Some(s) = &mut self.session {
             // Start the Look draft from the most recent Look in the stack.
@@ -543,6 +586,7 @@ impl App {
             for st in new_steps {
                 self.steps.push(st);
             }
+            self.steps_rev += 1;
             self.redo.clear();
             self.toast(format!("Applied {label}"), ToastKind::Success);
         }
@@ -560,6 +604,7 @@ impl App {
     pub fn add_step(&mut self, step: EditStep) {
         let label = step.label();
         self.steps.push(step);
+        self.steps_rev += 1;
         self.redo.clear();
         self.toast(format!("Applied {label}"), ToastKind::Success);
         self.refresh_preview();
@@ -574,6 +619,7 @@ impl App {
         if let Some(step) = self.steps.pop() {
             let label = step.label();
             self.redo.push(step);
+            self.steps_rev += 1;
             self.toast(format!("Undid {label}"), ToastKind::Info);
             self.refresh_preview();
             self.dirty_mark();
@@ -589,6 +635,7 @@ impl App {
         if let Some(step) = self.redo.pop() {
             let label = step.label();
             self.steps.push(step);
+            self.steps_rev += 1;
             self.toast(format!("Redid {label}"), ToastKind::Info);
             self.refresh_preview();
             self.dirty_mark();
@@ -741,143 +788,71 @@ impl App {
     }
 
     // ------------------------------------------------------------
-    // File browser
+    // External file picker (luciole → zenity → kdialog → yad → path field)
     // ------------------------------------------------------------
 
-    pub fn fb_load(&mut self, dir: PathBuf) {
-        // Release old thumbnail textures
-        let old: Vec<TexId> = self.fb.entries.iter().filter_map(|e| e.thumb).collect();
-        for t in old {
-            self.renderer.destroy_texture(t);
+    /// Start the picker in a background thread so the Wayland loop keeps running.
+    pub fn start_picker(&mut self, mode: PickMode) {
+        if self.picker.is_some() {
+            return;
         }
-        self.fb.entries.clear();
-        self.fb.error = None;
-        self.fb.truncated = false;
-        self.fb.scroll = 0.0;
-        self.fb.grid_scroll = 0.0;
-        self.fb.search.clear();
-        match std::fs::read_dir(&dir) {
-            Ok(rd) => {
-                const EXTS: [&str; 9] = ["jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff", "ico"];
-                let mut dirs: Vec<FbEntry> = Vec::new();
-                let mut files: Vec<FbEntry> = Vec::new();
-                for ent in rd.flatten() {
-                    let name = ent.file_name().to_string_lossy().to_string();
-                    if name.starts_with('.') {
-                        continue;
-                    }
-                    let path = ent.path();
-                    let meta = match ent.metadata() {
-                        Ok(m) => m,
-                        Err(_) => continue,
-                    };
-                    if meta.is_dir() {
-                        dirs.push(FbEntry {
-                            name,
-                            path,
-                            is_dir: true,
-                            is_image: false,
-                            size: 0,
-                            thumb: None,
-                            thumb_size: None,
-                            thumb_tried: true,
-                        });
-                    } else if meta.is_file() {
-                        let ext = path
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .map(|s| s.to_ascii_lowercase())
-                            .unwrap_or_default();
-                        if EXTS.contains(&ext.as_str()) {
-                            files.push(FbEntry {
-                                name,
-                                path,
-                                is_dir: false,
-                                is_image: true,
-                                size: meta.len(),
-                                thumb: None,
-                                thumb_size: None,
-                                thumb_tried: false,
-                            });
-                        }
-                    }
-                }
-                dirs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-                files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-                let mut all = dirs;
-                all.extend(files);
-                if all.len() > 300 {
-                    all.truncate(300);
-                    self.fb.truncated = true;
-                }
-                self.fb.entries = all;
-                self.fb.dir = dir.canonicalize().unwrap_or(dir);
-                self.fb.path_edit = self.fb.dir.display().to_string();
-            }
-            Err(e) => {
-                self.fb.error = Some(format!("Cannot open folder: {e}"));
-                self.fb.path_edit = dir.display().to_string();
-            }
-        }
+        self.pick_mode = mode;
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+        let start = pick_start_dir(&home);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(run_picker(&start));
+        });
+        self.picker = Some(PickerJob { rx });
     }
 
-    pub fn fb_up(&mut self) {
-        if let Some(parent) = self.fb.dir.parent() {
-            let p = parent.to_path_buf();
-            self.fb_load(p);
-        }
-    }
-
-    /// Load up to `budget` pending thumbnails for the current folder.
-    pub fn fb_process_thumbs(&mut self, budget: usize) {
-        let mut done = 0;
-        let mut i = 0;
-        while i < self.fb.entries.len() && done < budget {
-            if self.fb.entries[i].is_image && !self.fb.entries[i].thumb_tried {
-                self.fb.entries[i].thumb_tried = true;
-                let path = self.fb.entries[i].path.clone();
-                let slot = match self.fb.entries[i].thumb {
-                    Some(t) => t,
-                    None => {
-                        let t = self.renderer.create_texture_slot();
-                        self.fb.entries[i].thumb = Some(t);
-                        t
-                    }
-                };
-                if let Ok(img) = image::open(&path) {
-                    let rgba = img.to_rgba8();
-                    let (w, h) = rgba.dimensions();
-                    if w > 0 && h > 0 {
-                        let th = image::imageops::thumbnail(&rgba, 200, 150);
-                        let (tw, thh) = th.dimensions();
-                        self.renderer.upload_rgba(slot, tw, thh, th.as_raw());
-                        self.fb.entries[i].thumb_size = Some((tw, thh));
-                    }
-                }
-                done += 1;
-            }
-            i += 1;
-        }
-    }
-
-    /// Select a file from the browser: navigate into folders or open images.
-    pub fn fb_activate(&mut self, index: usize) {
-        let Some(e) = self.fb.entries.get(index) else {
+    pub fn poll_picker(&mut self) {
+        let Some(job) = &self.picker else {
             return;
         };
-        if e.is_dir {
-            let p = e.path.clone();
-            self.fb_load(p);
-            return;
+        let res = match job.rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => PickerResult::Cancelled,
+        };
+        self.picker = None;
+        let mode = self.pick_mode;
+        self.pick_mode = PickMode::None;
+        match res {
+            PickerResult::Chosen(path) => {
+                if mode == PickMode::DoubleExposure {
+                    self.pick_second_image(&path);
+                } else {
+                    self.open_image_path(&path);
+                }
+            }
+            PickerResult::Cancelled => {
+                if mode == PickMode::DoubleExposure {
+                    self.screen = Screen::Editor;
+                }
+            }
+            PickerResult::Unavailable(msg) => {
+                self.toast(msg, ToastKind::Info);
+                if mode == PickMode::DoubleExposure {
+                    self.screen = Screen::Editor;
+                }
+            }
         }
-        if !e.is_image {
-            return;
-        }
-        let path = e.path.clone();
-        if self.pick_mode == PickMode::DoubleExposure {
-            self.pick_second_image(&path);
-        } else if self.open_image_path(&path) {
-            // opened into Editor
+    }
+
+    /// Open an image typed in the fallback path field.
+    pub fn open_typed_path(&mut self) {
+        let t = self.open_path.trim().to_string();
+        let expanded = if let Some(rest) = t.strip_prefix("~/") {
+            format!("{}/{rest}", std::env::var("HOME").unwrap_or_else(|_| ".".into()))
+        } else {
+            t
+        };
+        let p = PathBuf::from(expanded);
+        if p.is_file() {
+            self.open_image_path(&p);
+        } else {
+            self.toast("File not found", ToastKind::Error);
         }
     }
 
@@ -910,15 +885,9 @@ impl App {
         }
     }
 
-    /// Request picking a second image for Double Exposure: show the browser.
+    /// Request picking a second image for Double Exposure.
     pub fn begin_pick_second(&mut self) {
-        self.pick_mode = PickMode::DoubleExposure;
-        self.fb_return = Screen::Editor;
-        self.screen = Screen::Open;
-        if self.fb.entries.is_empty() {
-            let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-            self.fb_load(pick_start_dir(&home));
-        }
+        self.start_picker(PickMode::DoubleExposure);
     }
 }
 
@@ -974,4 +943,59 @@ fn pick_start_dir(home: &str) -> PathBuf {
         }
     }
     h
+}
+
+const IMG_EXTS: [&str; 9] = ["jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff", "ico"];
+
+fn which(cmd: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
+        .unwrap_or(false)
+}
+
+/// Run an external picker and read the chosen path from stdout.
+/// Order: `$OPENSEED_PICKER` (whole command line), `luciole`, zenity, kdialog, yad.
+fn run_picker(start: &Path) -> PickerResult {
+    let mut cmds: Vec<Vec<String>> = Vec::new();
+    if let Ok(c) = std::env::var("OPENSEED_PICKER") {
+        let v: Vec<String> = c.split_whitespace().map(|s| s.to_string()).collect();
+        if !v.is_empty() {
+            cmds.push(v);
+        }
+    }
+    let dir = format!("{}/", start.display());
+    cmds.push(vec!["luciole".into()]);
+    cmds.push(vec!["zenity".into(), "--file-selection".into(), format!("--filename={dir}"), "--title=OpenSeed".into()]);
+    cmds.push(vec!["kdialog".into(), "--getopenfilename".into(), dir.clone(), "image/*".into()]);
+    cmds.push(vec!["yad".into(), "--file".into(), format!("--filename={dir}")]);
+    for c in cmds {
+        if !which(&c[0]) && !c[0].contains('/') {
+            continue;
+        }
+        let out = std::process::Command::new(&c[0])
+            .args(&c[1..])
+            .current_dir(start)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output();
+        match out {
+            Ok(o) => {
+                let text = String::from_utf8_lossy(&o.stdout);
+                let line = text.lines().map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
+                if line.is_empty() {
+                    return PickerResult::Cancelled;
+                }
+                let line = line.strip_prefix("file://").unwrap_or(line);
+                let p = PathBuf::from(line);
+                let p = if p.is_relative() { start.join(p) } else { p };
+                let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+                if p.is_file() && IMG_EXTS.contains(&ext.as_str()) {
+                    return PickerResult::Chosen(p);
+                }
+                return PickerResult::Unavailable(format!("Not an image: {}", p.display()));
+            }
+            Err(_) => continue,
+        }
+    }
+    PickerResult::Unavailable("No file picker found - type a path below".into())
 }
