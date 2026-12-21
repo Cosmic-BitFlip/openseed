@@ -60,6 +60,12 @@ pub enum Icon {
     Text,
     Frame,
     Portrait,
+    Tonality,
+    Mixer,
+    Perspective,
+    Bloom,
+    Halation,
+    Layers,
 }
 
 pub fn tool_icon(t: Tool) -> Icon {
@@ -90,6 +96,11 @@ pub fn tool_icon(t: Tool) -> Icon {
         Tool::Text => Icon::Text,
         Tool::Frames => Icon::Frame,
         Tool::Portrait => Icon::Portrait,
+        Tool::Tonality => Icon::Tonality,
+        Tool::ColorMixer => Icon::Mixer,
+        Tool::Perspective => Icon::Perspective,
+        Tool::Bloom => Icon::Bloom,
+        Tool::Halation => Icon::Halation,
     }
 }
 
@@ -468,6 +479,38 @@ pub fn draw(ui: &mut Ui, icon: Icon, r: Rect, col: [f32; 4]) {
         Icon::Frame => {
             p.rect_outline(ui, -0.72, -0.72, 0.72, 0.72);
             p.rect_outline(ui, -0.45, -0.45, 0.45, 0.45);
+        }
+        Icon::Tonality => {
+            p.circle_outline(ui, (0.0, 0.0), 0.6);
+            p.line(ui, (0.0, -0.6), (0.0, 0.6));
+            p.line(ui, (0.12, -0.3), (0.45, -0.3));
+            p.line(ui, (0.12, 0.0), (0.5, 0.0));
+            p.line(ui, (0.12, 0.3), (0.45, 0.3));
+        }
+        Icon::Mixer => {
+            p.circle_outline(ui, (-0.2, -0.16), 0.4);
+            p.circle_outline(ui, (0.2, -0.16), 0.4);
+            p.circle_outline(ui, (0.0, 0.24), 0.4);
+        }
+        Icon::Perspective => {
+            p.poly(ui, &[(-0.35, -0.5), (0.35, -0.5), (0.68, 0.5), (-0.68, 0.5), (-0.35, -0.5)]);
+        }
+        Icon::Bloom => {
+            p.circle_outline(ui, (0.0, 0.0), 0.2);
+            for i in 0..8 {
+                let a = (i as f32 * 45.0).to_radians();
+                p.line(ui, (a.cos() * 0.4, a.sin() * 0.4), (a.cos() * 0.68, a.sin() * 0.68));
+            }
+        }
+        Icon::Halation => {
+            p.dot(ui, (0.0, 0.0), 0.16);
+            p.circle_outline(ui, (0.0, 0.0), 0.42);
+            p.circle_outline(ui, (0.0, 0.0), 0.7);
+        }
+        Icon::Layers => {
+            p.poly(ui, &[(0.0, -0.66), (0.7, -0.3), (0.0, 0.06), (-0.7, -0.3), (0.0, -0.66)]);
+            p.poly(ui, &[(-0.7, 0.04), (0.0, 0.4), (0.7, 0.04)]);
+            p.poly(ui, &[(-0.7, 0.36), (0.0, 0.72), (0.7, 0.36)]);
         }
         Icon::Portrait => {
             p.circle_outline(ui, (0.0, 0.0), 0.6);

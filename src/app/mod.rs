@@ -125,6 +125,9 @@ pub struct App {
     pub open_path: String,
     pub tools_open: bool,
     pub sheet_scroll: f32,
+    pub stack_open: bool,
+    pub stack_scroll: f32,
+    pub stack_backup: Option<(u64, Vec<EditStep>)>,
     pub steps_rev: u64,
     pub cache_full: Option<(u64, LinearImage)>,
     pub cache_live: Option<(u64, usize, LinearImage)>,
@@ -212,6 +215,9 @@ impl App {
             open_path: String::new(),
             tools_open: false,
             sheet_scroll: 0.0,
+            stack_open: false,
+            stack_scroll: 0.0,
+            stack_backup: None,
             steps_rev: 0,
             cache_full: None,
             cache_live: None,
@@ -558,6 +564,7 @@ impl App {
 
     pub fn begin_tool(&mut self, tool: Tool) {
         self.tools_open = false;
+        self.stack_open = false;
         self.session = Some(ToolSession::new(tool));
         if let Some(s) = &mut self.session {
             // Start the Look draft from the most recent Look in the stack.

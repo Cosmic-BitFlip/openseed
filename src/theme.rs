@@ -208,6 +208,11 @@ pub enum Tool {
     Frames,
     /// Face tune / portrait
     Portrait,
+    Tonality,
+    ColorMixer,
+    Perspective,
+    Bloom,
+    Halation,
 }
 
 impl Tool {
@@ -240,6 +245,11 @@ impl Tool {
             Tool::Text => "Text",
             Tool::Frames => "Frames",
             Tool::Portrait => "Portrait",
+            Tool::Tonality => "Tonality",
+            Tool::ColorMixer => "Color Mixer",
+            Tool::Perspective => "Perspective",
+            Tool::Bloom => "Bloom",
+            Tool::Halation => "Halation",
         }
     }
 
@@ -272,6 +282,11 @@ impl Tool {
             Tool::Text => "text",
             Tool::Frames => "frame",
             Tool::Portrait => "portrait",
+            Tool::Tonality => "tonality",
+            Tool::ColorMixer => "mixer",
+            Tool::Perspective => "perspective",
+            Tool::Bloom => "bloom",
+            Tool::Halation => "halation",
         }
     }
 
@@ -304,6 +319,11 @@ impl Tool {
             Tool::Text,
             Tool::Frames,
             Tool::Portrait,
+            Tool::Tonality,
+            Tool::ColorMixer,
+            Tool::Perspective,
+            Tool::Bloom,
+            Tool::Halation,
         ]
     }
 

@@ -5,6 +5,7 @@
 //! preview; pressing ✓ converts it to committed `EditStep`s, pressing ✕
 //! simply drops the session.
 
+use crate::extra::{ColorMixerParams, PerspectiveParams, TonalityParams};
 use crate::filters::*;
 use crate::steps::*;
 use crate::theme::Tool;
@@ -188,6 +189,24 @@ pub enum SessionKind {
         p: FrameParams,
         color: usize,
     },
+    Tonality {
+        p: TonalityParams,
+    },
+    ColorMixer {
+        p: ColorMixerParams,
+        sel: usize,
+    },
+    Perspective {
+        p: PerspectiveParams,
+    },
+    Bloom {
+        amount: f32,
+        radius: f32,
+    },
+    Halation {
+        amount: f32,
+        radius: f32,
+    },
     Portrait {
         smooth: f32,
         glow: f32,
@@ -302,6 +321,11 @@ impl ToolSession {
                 color: 0,
             },
             Tool::Portrait => SessionKind::Portrait { smooth: 35.0, glow: 20.0, warmth: 0.0 },
+            Tool::Tonality => SessionKind::Tonality { p: TonalityParams::default() },
+            Tool::ColorMixer => SessionKind::ColorMixer { p: ColorMixerParams::default(), sel: 0 },
+            Tool::Perspective => SessionKind::Perspective { p: PerspectiveParams::default() },
+            Tool::Bloom => SessionKind::Bloom { amount: 50.0, radius: 50.0 },
+            Tool::Halation => SessionKind::Halation { amount: 50.0, radius: 50.0 },
         };
         ToolSession { kind, scroll: [0.0, 0.0], swipe: Swipe::default() }
     }
@@ -334,6 +358,11 @@ impl ToolSession {
             SessionKind::Text { .. } => Tool::Text,
             SessionKind::Frames { .. } => Tool::Frames,
             SessionKind::Portrait { .. } => Tool::Portrait,
+            SessionKind::Tonality { .. } => Tool::Tonality,
+            SessionKind::ColorMixer { .. } => Tool::ColorMixer,
+            SessionKind::Perspective { .. } => Tool::Perspective,
+            SessionKind::Bloom { .. } => Tool::Bloom,
+            SessionKind::Halation { .. } => Tool::Halation,
             SessionKind::Look { .. } => Tool::TuneImage, // replaced by panel title
         }
     }
@@ -388,6 +417,24 @@ impl ToolSession {
             ],
             SessionKind::Retrolux { intensity, .. } => vec![("Intensity", intensity, 0.0, 100.0)],
             SessionKind::Vintage { intensity, .. } => vec![("Intensity", intensity, 0.0, 100.0)],
+            SessionKind::Tonality { p } => vec![
+                ("Highlights", &mut p.highlights, -100.0, 100.0),
+                ("Midtones", &mut p.midtones, -100.0, 100.0),
+                ("Shadows", &mut p.shadows, -100.0, 100.0),
+            ],
+            SessionKind::ColorMixer { p, sel } => {
+                let [h, s, l] = &mut p.adj[(*sel).min(7)];
+                vec![("Hue", h, -100.0, 100.0), ("Saturation", s, -100.0, 100.0), ("Luminance", l, -100.0, 100.0)]
+            }
+            SessionKind::Perspective { p } => vec![
+                ("Vertical", &mut p.vertical, -100.0, 100.0),
+                ("Horizontal", &mut p.horizontal, -100.0, 100.0),
+                ("Rotate", &mut p.rotate, -45.0, 45.0),
+                ("Scale", &mut p.scale, 50.0, 150.0),
+            ],
+            SessionKind::Bloom { amount, radius } | SessionKind::Halation { amount, radius } => {
+                vec![("Amount", amount, 0.0, 100.0), ("Radius", radius, 0.0, 100.0)]
+            }
             SessionKind::Portrait { smooth, glow, warmth } => vec![
                 ("Smooth", smooth, 0.0, 100.0),
                 ("Glow", glow, 0.0, 100.0),
@@ -585,6 +632,21 @@ impl ToolSession {
                 }
             }
             SessionKind::Frames { p, .. } => vec![EditStep::Frames(p.clone())],
+            SessionKind::Tonality { p } => {
+                if p.is_identity() { vec![] } else { vec![EditStep::Tonality(*p)] }
+            }
+            SessionKind::ColorMixer { p, .. } => {
+                if p.is_identity() { vec![] } else { vec![EditStep::ColorMixer(*p)] }
+            }
+            SessionKind::Perspective { p } => {
+                if p.is_identity() { vec![] } else { vec![EditStep::Perspective(*p)] }
+            }
+            SessionKind::Bloom { amount, radius } => {
+                if *amount < 0.01 { vec![] } else { vec![EditStep::Bloom { amount: *amount, radius: *radius }] }
+            }
+            SessionKind::Halation { amount, radius } => {
+                if *amount < 0.01 { vec![] } else { vec![EditStep::Halation { amount: *amount, radius: *radius }] }
+            }
             SessionKind::Portrait { smooth, glow, warmth } => {
                 vec![EditStep::Portrait { smooth: *smooth, glow: *glow, warmth: *warmth }]
             }

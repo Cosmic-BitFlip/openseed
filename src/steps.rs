@@ -187,6 +187,17 @@ pub enum EditStep {
         top: f32,
         bottom: f32,
     },
+    Tonality(crate::extra::TonalityParams),
+    ColorMixer(crate::extra::ColorMixerParams),
+    Perspective(crate::extra::PerspectiveParams),
+    Bloom {
+        amount: f32,
+        radius: f32,
+    },
+    Halation {
+        amount: f32,
+        radius: f32,
+    },
     Portrait {
         smooth: f32,
         glow: f32,
@@ -224,6 +235,11 @@ impl EditStep {
             EditStep::DoubleExposure { .. } => "Double Exposure",
             EditStep::Expand { .. } => "Expand",
             EditStep::Portrait { .. } => "Portrait",
+            EditStep::Tonality(_) => "Tonality",
+            EditStep::ColorMixer(_) => "Color Mixer",
+            EditStep::Perspective(_) => "Perspective",
+            EditStep::Bloom { .. } => "Bloom",
+            EditStep::Halation { .. } => "Halation",
         }
     }
 }
@@ -358,6 +374,11 @@ pub fn apply_step(mut img: LinearImage, step: &EditStep) -> LinearImage {
             img = apply_expand(img, *left, *right, *top, *bottom)
         }
         EditStep::Portrait { smooth, glow, warmth } => apply_portrait(&mut img, *smooth, *glow, *warmth),
+        EditStep::Tonality(p) => crate::extra::apply_tonality(&mut img, p),
+        EditStep::ColorMixer(p) => crate::extra::apply_color_mixer(&mut img, p),
+        EditStep::Perspective(p) => img = crate::extra::apply_perspective(img, p),
+        EditStep::Bloom { amount, radius } => crate::extra::apply_bloom(&mut img, *amount, *radius),
+        EditStep::Halation { amount, radius } => crate::extra::apply_halation(&mut img, *amount, *radius),
     }
     img
 }
@@ -407,7 +428,7 @@ fn apply_look_strength(img: &mut LinearImage, look: Look, strength: f32) {
 // Geometry: rotate / flip / straighten / crop / expand
 // ============================================================
 
-fn sample_bilinear(img: &LinearImage, fx: f32, fy: f32) -> [f32; 3] {
+pub(crate) fn sample_bilinear(img: &LinearImage, fx: f32, fy: f32) -> [f32; 3] {
     let x = fx.clamp(0.0, img.width as f32 - 1.0);
     let y = fy.clamp(0.0, img.height as f32 - 1.0);
     let x0 = x.floor() as u32;

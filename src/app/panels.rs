@@ -464,6 +464,67 @@ impl ToolSession {
                 ui.text(r.x + 4.0, r.y + 96.0, "Negative Amount darkens the edges; positive brightens them.", 12.0, ui.c(p.text_disabled, 1.0), false, Align::Left);
             }
             // ----------------------------------------------------
+            SessionKind::Tonality { p: t } => {
+                if slider_row(ui, "tonal", Rect::new(r.x, r.y + 2.0, r.w, 32.0), "Highlights", &mut t.highlights, -100.0, 100.0, 0.0) {
+                    out.changed = true;
+                }
+                if slider_row(ui, "tonal", Rect::new(r.x, r.y + 37.0, r.w, 32.0), "Midtones", &mut t.midtones, -100.0, 100.0, 0.0) {
+                    out.changed = true;
+                }
+                if slider_row(ui, "tonal", Rect::new(r.x, r.y + 72.0, r.w, 32.0), "Shadows", &mut t.shadows, -100.0, 100.0, 0.0) {
+                    out.changed = true;
+                }
+                ui.text(r.x + 4.0, r.y + 112.0, "Tonal contrast: boosts or softens local contrast per tonal range.", 12.0, ui.c(p.text_disabled, 1.0), false, Align::Left);
+            }
+            SessionKind::ColorMixer { p: m, sel } => {
+                if let Some(i) = chip_row(ui, "mixer", Rect::new(r.x, r.y, r.w, 30.0), &crate::extra::MIX_NAMES, *sel, &mut self.scroll[0]) {
+                    *sel = i;
+                }
+                let i = (*sel).min(7);
+                let pid = format!("mixer{i}");
+                let [hue, sat, lum] = &mut m.adj[i];
+                if slider_row(ui, &pid, Rect::new(r.x, r.y + 38.0, r.w, 32.0), "Hue", hue, -100.0, 100.0, 0.0) {
+                    out.changed = true;
+                }
+                if slider_row(ui, &pid, Rect::new(r.x, r.y + 72.0, r.w, 32.0), "Saturation", sat, -100.0, 100.0, 0.0) {
+                    out.changed = true;
+                }
+                if slider_row(ui, &pid, Rect::new(r.x, r.y + 106.0, r.w, 32.0), "Luminance", lum, -100.0, 100.0, 0.0) {
+                    out.changed = true;
+                }
+            }
+            SessionKind::Perspective { p: pp } => {
+                if slider_row(ui, "persp", Rect::new(r.x, r.y + 2.0, r.w, 30.0), "Vertical", &mut pp.vertical, -100.0, 100.0, 0.0) {
+                    out.changed = true;
+                }
+                if slider_row(ui, "persp", Rect::new(r.x, r.y + 34.0, r.w, 30.0), "Horizontal", &mut pp.horizontal, -100.0, 100.0, 0.0) {
+                    out.changed = true;
+                }
+                if slider_row(ui, "persp", Rect::new(r.x, r.y + 66.0, r.w, 30.0), "Rotate", &mut pp.rotate, -45.0, 45.0, 0.0) {
+                    out.changed = true;
+                }
+                if slider_row(ui, "persp", Rect::new(r.x, r.y + 98.0, r.w, 30.0), "Scale", &mut pp.scale, 50.0, 150.0, 100.0) {
+                    out.changed = true;
+                }
+            }
+            SessionKind::Bloom { amount, radius } => {
+                if slider_row(ui, "bloom", Rect::new(r.x, r.y + 6.0, r.w, 34.0), "Amount", amount, 0.0, 100.0, 50.0) {
+                    out.changed = true;
+                }
+                if slider_row(ui, "bloom", Rect::new(r.x, r.y + 44.0, r.w, 34.0), "Radius", radius, 0.0, 100.0, 50.0) {
+                    out.changed = true;
+                }
+                ui.text(r.x + 4.0, r.y + 96.0, "Bloom: a soft glow spilling from the bright areas.", 12.0, ui.c(p.text_disabled, 1.0), false, Align::Left);
+            }
+            SessionKind::Halation { amount, radius } => {
+                if slider_row(ui, "halation", Rect::new(r.x, r.y + 6.0, r.w, 34.0), "Amount", amount, 0.0, 100.0, 50.0) {
+                    out.changed = true;
+                }
+                if slider_row(ui, "halation", Rect::new(r.x, r.y + 44.0, r.w, 34.0), "Radius", radius, 0.0, 100.0, 50.0) {
+                    out.changed = true;
+                }
+                ui.text(r.x + 4.0, r.y + 96.0, "Halation: warm red fringe around highlights, like real film.", 12.0, ui.c(p.text_disabled, 1.0), false, Align::Left);
+            }
             SessionKind::Hdr { strength } => {
                 if slider_row(ui, "hdr", Rect::new(r.x, r.y + 6.0, r.w, 34.0), "Strength", strength, 0.0, 100.0, 40.0) {
                     out.changed = true;

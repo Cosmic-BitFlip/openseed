@@ -6,7 +6,7 @@ use super::session::*;
 use super::*;
 use crate::icons::{self, Icon};
 use crate::theme::Tool;
-use crate::ui::{hash_id, Align, Rect};
+use crate::ui::{hash_id, Align, BtnStyle, Rect};
 
 const TRANSPARENT: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
 
@@ -175,12 +175,19 @@ impl App {
                 }
             }
             let cx = w * 0.5;
-            if self.ui.icon_button("tb-undo", Rect::new(cx - 48.0, 8.0, 40.0, 40.0), false, !self.steps.is_empty(), |ui, r, col| {
+            if self.ui.icon_button("tb-undo", Rect::new(cx - 72.0, 8.0, 40.0, 40.0), false, !self.steps.is_empty(), |ui, r, col| {
                 icons::draw(ui, Icon::Undo, r, col)
             }) {
                 self.undo();
             }
-            if self.ui.icon_button("tb-redo", Rect::new(cx + 8.0, 8.0, 40.0, 40.0), false, !self.redo.is_empty(), |ui, r, col| {
+            if self.ui.icon_button("tb-stack", Rect::new(cx - 20.0, 8.0, 40.0, 40.0), self.stack_open, !self.steps.is_empty(), |ui, r, col| {
+                icons::draw(ui, Icon::Layers, r.inset(8.0), col)
+            }) {
+                self.stack_open = !self.stack_open;
+                self.tools_open = false;
+                self.stack_scroll = 0.0;
+            }
+            if self.ui.icon_button("tb-redo", Rect::new(cx + 32.0, 8.0, 40.0, 40.0), false, !self.redo.is_empty(), |ui, r, col| {
                 icons::draw(ui, Icon::Redo, r, col)
             }) {
                 self.redo();
@@ -331,6 +338,9 @@ impl App {
         if !has_session && self.tools_open && self.tab == EditorTab::Tools {
             self.draw_tools_sheet(nav_r.y);
         }
+        if !has_session && self.stack_open {
+            self.draw_stack_sheet(nav_r.y);
+        }
 
         // Keyboard shortcuts while no modal dialog owns the keyboard.
         if self.ui.focus_id.is_none() && !self.export.open && !self.discard_open && !self.shortcuts_open {
@@ -345,7 +355,9 @@ impl App {
                         }
                     }
                     crate::ui::Key::Escape => {
-                        if self.tools_open {
+                        if self.stack_open {
+                            self.stack_open = false;
+                        } else if self.tools_open {
                             self.tools_open = false;
                         } else if self.session.is_some() {
                             self.cancel_session();
@@ -500,6 +512,106 @@ impl App {
         }
     }
 
+    /// Edit stack: reorder, delete and undo the last stack change.
+    fn draw_stack_sheet(&mut self, bottom: f32) {
+        enum Act {
+            Up(usize),
+            Down(usize),
+            Del(usize),
+            UndoChange,
+        }
+        let p = self.palette;
+        let (w, h) = (self.ui.width, self.ui.height);
+        if self.steps.is_empty() {
+            self.stack_open = false;
+            return;
+        }
+        let top = (h * 0.30).max(TOP_H + 40.0);
+        let outside = Rect::new(0.0, 0.0, w, top);
+        if self.ui.interact(hash_id("stack-outside"), outside).clicked {
+            self.stack_open = false;
+            return;
+        }
+        let sheet = Rect::new(0.0, top, w, bottom - top);
+        self.ui.rect(sheet, self.ui.c(p.surface, 1.0), 18.0);
+        self.ui.rect(Rect::new(w * 0.5 - 24.0, top + 8.0, 48.0, 4.0), self.ui.c(p.divider, 1.0), 2.0);
+        let mut act: Option<Act> = None;
+        let title = format!("Edit stack · {}", self.steps.len());
+        self.ui.text(16.0, top + 34.0, &title, 15.0, self.ui.c(p.text, 1.0), true, Align::Left);
+        let has_backup = matches!(&self.stack_backup, Some((rev, _)) if *rev == self.steps_rev);
+        if has_backup && self.ui.button("stack-undo", Rect::new(w - 132.0, top + 16.0, 116.0, 34.0), "Undo change", BtnStyle::Secondary, 12.0) {
+            act = Some(Act::UndoChange);
+        }
+        let view = Rect::new(0.0, top + 58.0, w, sheet.h - 58.0);
+        let row_h = 54.0;
+        let content_h = self.steps.len() as f32 * row_h + 12.0;
+        let max_off = (content_h - view.h).max(0.0);
+        if self.ui.input_enabled && self.ui.pointer_down && view.contains(self.ui.press_pos) && self.ui.pointer_dy.abs() > 0.0 {
+            self.stack_scroll = (self.stack_scroll - self.ui.pointer_dy).clamp(0.0, max_off);
+        }
+        if self.ui.input_enabled && !self.ui.pointer_down && self.ui.scroll.abs() > 0.01 {
+            self.stack_scroll = (self.stack_scroll + self.ui.scroll * 28.0).clamp(0.0, max_off);
+        }
+        self.stack_scroll = self.stack_scroll.clamp(0.0, max_off);
+        let n = self.steps.len();
+        self.ui.push_clip(view);
+        for i in 0..n {
+            let y = view.y + 4.0 + i as f32 * row_h - self.stack_scroll;
+            if y + row_h < view.y || y > view.bottom() {
+                continue;
+            }
+            let row = Rect::new(12.0, y, w - 24.0, row_h - 6.0);
+            self.ui.rect(row, self.ui.c(p.surface_elevated, 1.0), 12.0);
+            let idx = format!("{}", i + 1);
+            self.ui.text_mid(row.x + 20.0, row.cy(), &idx, 13.0, self.ui.c(p.text_secondary, 1.0), false, Align::Center);
+            let label = self.steps[i].label();
+            self.ui.text_mid(row.x + 44.0, row.cy(), label, 15.0, self.ui.c(p.text, 1.0), false, Align::Left);
+            let bw = 38.0;
+            let bx = row.right() - bw * 3.0 - 6.0;
+            if self.ui.icon_button(&format!("st-up-{i}"), Rect::new(bx, row.y + 3.0, bw, row.h - 6.0), false, i > 0, |ui, r, col| {
+                ui.line(r.cx() - 6.0, r.cy() + 3.0, r.cx(), r.cy() - 3.0, 1.8, col);
+                ui.line(r.cx(), r.cy() - 3.0, r.cx() + 6.0, r.cy() + 3.0, 1.8, col);
+            }) {
+                act = Some(Act::Up(i));
+            }
+            if self.ui.icon_button(&format!("st-dn-{i}"), Rect::new(bx + bw, row.y + 3.0, bw, row.h - 6.0), false, i + 1 < n, |ui, r, col| {
+                ui.line(r.cx() - 6.0, r.cy() - 3.0, r.cx(), r.cy() + 3.0, 1.8, col);
+                ui.line(r.cx(), r.cy() + 3.0, r.cx() + 6.0, r.cy() - 3.0, 1.8, col);
+            }) {
+                act = Some(Act::Down(i));
+            }
+            if self.ui.icon_button(&format!("st-del-{i}"), Rect::new(bx + bw * 2.0, row.y + 3.0, bw, row.h - 6.0), false, true, |ui, r, col| {
+                icons::draw(ui, Icon::Close, r.inset(12.0), col)
+            }) {
+                act = Some(Act::Del(i));
+            }
+        }
+        self.ui.pop_clip();
+        if let Some(a) = act {
+            let before = self.steps.clone();
+            let mut restore: Option<Vec<EditStep>> = None;
+            match a {
+                Act::Up(i) if i > 0 => self.steps.swap(i, i - 1),
+                Act::Down(i) if i + 1 < n => self.steps.swap(i, i + 1),
+                Act::Del(i) => {
+                    self.steps.remove(i);
+                }
+                Act::UndoChange => restore = self.stack_backup.take().map(|(_, s)| s),
+                _ => return,
+            }
+            let is_undo = restore.is_some();
+            if let Some(s) = restore {
+                self.steps = s;
+            }
+            self.steps_rev += 1;
+            self.redo.clear();
+            if !is_undo {
+                self.stack_backup = Some((self.steps_rev, before));
+            }
+            self.refresh_preview();
+        }
+    }
+
     /// Full tool sheet in three sections, 4 columns, scrollable (Snapseed "Tools" tab).
     fn draw_tools_sheet(&mut self, bottom: f32) {
         let p = self.palette;
@@ -516,9 +628,9 @@ impl App {
         self.ui.rect(sheet, self.ui.c(p.surface, 1.0), 18.0);
         self.ui.rect(Rect::new(w * 0.5 - 24.0, top + 8.0, 48.0, 4.0), self.ui.c(p.divider, 1.0), 2.0);
         let sections: [(&str, &[Tool]); 3] = [
-            ("Adjust & Correct", &[Tool::TuneImage, Tool::Detail, Tool::Curves, Tool::WhiteBalance, Tool::LensBlur, Tool::Vignette]),
-            ("Retouch & Transform", &[Tool::Selective, Tool::Brush, Tool::Healing, Tool::Portrait, Tool::Crop, Tool::Rotate, Tool::Expand]),
-            ("Style", &[Tool::GrainyFilm, Tool::GlamourGlow, Tool::Retrolux, Tool::Vintage, Tool::BlackAndWhite, Tool::HdrScape, Tool::Drama, Tool::Noir, Tool::Grunge, Tool::LensFlare, Tool::DoubleExposure, Tool::Text, Tool::Frames]),
+            ("Adjust & Correct", &[Tool::TuneImage, Tool::Detail, Tool::Tonality, Tool::Curves, Tool::WhiteBalance, Tool::ColorMixer, Tool::LensBlur, Tool::Vignette]),
+            ("Retouch & Transform", &[Tool::Selective, Tool::Brush, Tool::Healing, Tool::Portrait, Tool::Crop, Tool::Rotate, Tool::Perspective, Tool::Expand]),
+            ("Style", &[Tool::GrainyFilm, Tool::GlamourGlow, Tool::Bloom, Tool::Halation, Tool::Retrolux, Tool::Vintage, Tool::BlackAndWhite, Tool::HdrScape, Tool::Drama, Tool::Noir, Tool::Grunge, Tool::LensFlare, Tool::DoubleExposure, Tool::Text, Tool::Frames]),
         ];
         let view = Rect::new(0.0, top + 20.0, w, sheet.h - 20.0);
         let cols = 4usize;
