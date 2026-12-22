@@ -988,6 +988,27 @@ impl App {
                     self.ui.line(tx, ty + 5.0, tx, ty + 20.0, 2.0, col);
                 }
             }
+            SessionKind::LensBlur { center, drag, .. } => {
+                let (px, py) = self.ui.pointer;
+                let (sx, sy) = self.ui.press_pos;
+                let (ox, oy) = (fit.x + center[0] * fit.w, fit.y + center[1] * fit.h);
+                if !self.ui.pointer_down {
+                    *drag = false;
+                } else if (sx - ox).hypot(sy - oy) < 40.0 && (px - sx).hypot(py - sy) < 12.0 {
+                    *drag = true;
+                }
+                let dragging = *drag;
+                if dragging {
+                    let n = [((px - fit.x) / fit.w).clamp(0.0, 1.0), ((py - fit.y) / fit.h).clamp(0.0, 1.0)];
+                    changed |= n != *center;
+                    *center = n;
+                }
+                let (ox, oy) = (fit.x + center[0] * fit.w, fit.y + center[1] * fit.h);
+                self.ui.rect(Rect::new(ox - 9.0, oy - 9.0, 18.0, 18.0), accent_col, 9.0);
+                if !dragging {
+                    changed |= swipe_gesture(&mut self.ui, sess, fit);
+                }
+            }
             _ => {
                 changed |= swipe_gesture(&mut self.ui, sess, fit);
             }

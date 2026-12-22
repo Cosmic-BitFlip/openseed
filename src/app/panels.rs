@@ -441,7 +441,7 @@ impl ToolSession {
                 ui.text(r.x + 4.0, r.y + 56.0, "Expand extends the photo by mirroring the edges — works great for adding breathing room.", 12.0, ui.c(p.text_disabled, 1.0), false, Align::Left);
             }
             // ----------------------------------------------------
-            SessionKind::LensBlur { strength, transition, shape } => {
+            SessionKind::LensBlur { strength, transition, shape, .. } => {
                 if let Some(i) = chip_row(ui, "blur-shape", Rect::new(r.x, r.y, r.w, 30.0), &BLUR_SHAPES, *shape, &mut self.scroll[0]) {
                     *shape = i;
                     out.changed = true;

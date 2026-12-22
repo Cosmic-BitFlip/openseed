@@ -106,6 +106,8 @@ pub enum SessionKind {
         strength: f32,
         transition: f32,
         shape: usize,
+        center: [f32; 2],
+        drag: bool,
     },
     Vignette {
         p: VignetteParams,
@@ -267,7 +269,7 @@ impl ToolSession {
             },
             Tool::Rotate => SessionKind::Rotate { turns: 0, flip_h: false, flip_v: false, straighten: 0.0 },
             Tool::Expand => SessionKind::Expand { amount: 8.0 },
-            Tool::LensBlur => SessionKind::LensBlur { strength: 45.0, transition: 50.0, shape: 0 },
+            Tool::LensBlur => SessionKind::LensBlur { strength: 45.0, transition: 50.0, shape: 0, center: [0.5, 0.5], drag: false },
             Tool::Vignette => SessionKind::Vignette {
                 p: VignetteParams { amount: -40.0, size: 50.0 },
             },
@@ -551,7 +553,7 @@ impl ToolSession {
                     vec![EditStep::Expand { left: a, right: a, top: a, bottom: a }]
                 }
             }
-            SessionKind::LensBlur { strength, transition, shape } => {
+            SessionKind::LensBlur { strength, transition, shape, center, .. } => {
                 if *strength <= 0.5 {
                     vec![]
                 } else {
@@ -559,6 +561,7 @@ impl ToolSession {
                         strength: *strength,
                         transition: *transition,
                         shape: *shape,
+                        center: *center,
                     }]
                 }
             }

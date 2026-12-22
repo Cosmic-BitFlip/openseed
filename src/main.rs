@@ -9,6 +9,7 @@ extern "C" {}
 mod app;
 mod camera;
 mod extra;
+mod exif;
 mod filters;
 mod icons;
 mod renderer;

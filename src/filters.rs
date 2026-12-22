@@ -311,6 +311,11 @@ pub fn apply_detail(img: &mut LinearImage, p: &DetailParams) {
 }
 
 fn gaussian_blur_3x3(img: &LinearImage) -> LinearImage {
+    // raio proporcional ao tamanho: preview e exportacao ficam iguais
+    let r = (img.width.max(img.height) as f32 / 1000.0).round() as u32;
+    if r > 1 {
+        return crate::steps::box_blur(&crate::steps::box_blur(img, r), r);
+    }
     let mut out = LinearImage::new(img.width, img.height);
     let kernel = [1.0 / 16.0, 2.0 / 16.0, 1.0 / 16.0,
                   2.0 / 16.0, 4.0 / 16.0, 2.0 / 16.0,
@@ -765,6 +770,8 @@ pub fn apply_selective(img: &mut LinearImage, p: &SelectiveParams) {
         let cx = pt.x * w;
         let cy = pt.y * h;
         let radius = pt.radius * (w.max(h));
+        let blur = (pt.structure.abs() > 0.01)
+            .then(|| crate::steps::box_blur(img, ((w.max(h) / 200.0) as u32).max(1)));
 
         for y in 0..img.height {
             for x in 0..img.width {
@@ -791,6 +798,16 @@ pub fn apply_selective(img: &mut LinearImage, p: &SelectiveParams) {
                 let k = 1.0 + pt.contrast / 100.0 * falloff;
                 for c in 0..3 {
                     out[c] = (0.18 + (out[c] - 0.18) * k).max(0.0);
+                }
+
+                if let Some(b) = &blur {
+                    let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                    let l = lum(out);
+                    if l > 1e-4 {
+                        let d = lum(px) - lum(b.data[idx]);
+                        let r = ((l + d * pt.structure / 100.0 * 1.5 * falloff) / l).max(0.0);
+                        out = [out[0] * r, out[1] * r, out[2] * r];
+                    }
                 }
 
                 img.data[idx] = out;

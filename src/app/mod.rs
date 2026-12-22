@@ -399,7 +399,7 @@ impl App {
 
     pub fn open_image_path(&mut self, path: &Path) -> bool {
         let t0 = Instant::now();
-        match image::open(path) {
+        match crate::exif::open(path) {
             Ok(d) => {
                 let rgba = d.to_rgba8();
                 let name = path
@@ -765,10 +765,13 @@ impl App {
                 let rgb = image::DynamicImage::ImageRgba8(rgba.clone()).to_rgb8();
                 let file = std::fs::File::create(&out_path).map_err(|e| e.to_string())?;
                 let mut w = std::io::BufWriter::new(file);
-                let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut w, quality);
+                let mut jpeg = Vec::new();
+                let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality);
                 enc.encode(rgb.as_raw(), rgb.width(), rgb.height(), image::ColorType::Rgb8)
                     .map_err(|e| e.to_string())?;
-                Ok(())
+                crate::exif::keep(self.base_path.as_deref(), &mut jpeg);
+                std::io::Write::write_all(&mut w, &jpeg).map_err(|e| e.to_string())?;
+                std::io::Write::flush(&mut w).map_err(|e| e.to_string())
             } else {
                 rgba.save(&out_path).map_err(|e| e.to_string())
             }
@@ -864,7 +867,7 @@ impl App {
     }
 
     pub fn pick_second_image(&mut self, path: &Path) {
-        match image::open(path) {
+        match crate::exif::open(path) {
             Ok(d) => {
                 let rgba = Arc::new(d.to_rgba8());
                 let name = path

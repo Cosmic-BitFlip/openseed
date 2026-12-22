@@ -174,6 +174,7 @@ pub enum EditStep {
         strength: f32,
         transition: f32,
         shape: usize,
+        center: [f32; 2],
     },
     DoubleExposure {
         img: Arc<RgbaImage>,
@@ -364,8 +365,8 @@ pub fn apply_step(mut img: LinearImage, step: &EditStep) -> LinearImage {
         EditStep::LensFlare { style, strength, x, y } => {
             apply_lens_flare(&mut img, *style, *strength, *x, *y)
         }
-        EditStep::LensBlur { strength, transition, shape } => {
-            apply_lens_blur(&mut img, *strength, *transition, *shape)
+        EditStep::LensBlur { strength, transition, shape, center } => {
+            apply_lens_blur(&mut img, *strength, *transition, *shape, *center)
         }
         EditStep::DoubleExposure { img: second, opacity, mode } => {
             apply_double_exposure(&mut img, second, *opacity, *mode)
@@ -882,7 +883,7 @@ pub fn apply_frame(img: LinearImage, f: &FrameParams) -> LinearImage {
 // Lens blur
 // ============================================================
 
-pub fn apply_lens_blur(img: &mut LinearImage, strength: f32, transition: f32, shape: usize) {
+pub fn apply_lens_blur(img: &mut LinearImage, strength: f32, transition: f32, shape: usize, center: [f32; 2]) {
     if strength <= 0.5 {
         return;
     }
@@ -890,9 +891,9 @@ pub fn apply_lens_blur(img: &mut LinearImage, strength: f32, transition: f32, sh
     let radius = ((strength / 100.0) * min_dim * 0.06).round().max(1.0) as u32;
     let blurred = box_blur(img, radius);
     let (w, h) = (img.width as f32, img.height as f32);
-    let cx = w * 0.5;
-    let cy = h * 0.5;
-    let maxr = (cx * cx + cy * cy).sqrt().max(1.0);
+    let cx = w * center[0];
+    let cy = h * center[1];
+    let maxr = (w * w * 0.25 + h * h * 0.25).sqrt().max(1.0);
     let start = (1.0 - (0.15 + 0.8 * (transition / 100.0))).clamp(0.0, 0.95);
     let span = (1.0 - start).max(0.05);
     for y in 0..img.height {
